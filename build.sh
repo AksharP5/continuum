@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the engine for the page, packs it and the player into cli/bundled.blood, and builds the
-# command. Needs Blood 0.0.19 and clang with wasm-ld.
+# command. Needs Blood 0.0.19 and Clang 19 or newer with wasm-ld.
 set -eu
 cd "$(dirname "$0")"
 mkdir -p dist

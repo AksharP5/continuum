@@ -24,7 +24,8 @@ jobs:
       - name: Install clang, wasm-ld and ffmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld ffmpeg
+          sudo apt-get install -y clang-19 lld-19 ffmpeg
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
       - name: Install Blood
         run: |
           curl -fsSL -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/e586e2d8076a789720155edb95ad0f23c80dc050/tools/install/install.sh

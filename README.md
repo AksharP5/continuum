@@ -20,7 +20,7 @@ To try the first one, download [demo/demo.html](demo/demo.html) and open it. The
 Continuum is written in [Blood](https://github.com/anomalyco/blood). To build it you need:
 
 - Blood 0.0.19
-- Clang 16 or newer with `wasm-ld`, which Linux distributions ship in their `lld` package
+- Clang 19 or newer with `wasm-ld`, which Linux distributions ship in their `lld` package. Blood itself takes Clang 16, but [not yet for WebAssembly](https://github.com/anomalyco/blood/issues/307)
 - Chromium or Chrome, for `check` and `film`
 - ffmpeg, for `film`
 
