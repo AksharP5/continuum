@@ -33,7 +33,7 @@ struct About {
 struct Doing { id: str, kind: str, value: str, detour: bool }
 
 @derive(std.Json)
-struct Standing { kept: u64, held: Vec<str>, at: Vec<u64> }
+struct Standing { kept: bool, held: Vec<str>, at: Vec<u64>, steps: u64 }
 
 /// Runs `body` on the film behind `handle`, or answers `missing` if there is none.
 priv fn with_film<R>(handle: u64, move missing: R, body: (mut Film) -> R from { body }) -> R {
@@ -283,16 +283,17 @@ pub fn film_take(handle: u64) {
     }
 }
 
-/// Leaves how much of what the viewer did is in the film: `Standing` as text.
+/// Leaves what became of the viewer's changes: `Standing` as text.
 @export("film_standing")
 pub fn film_standing(handle: u64) {
     with_film(handle, ()) { mut f =>
         let held: Vec<str> = []
         for detour in f.session.detours { held.append_cloned(detour.held) }
         let standing = std.json.encode(Standing {
-            kept: f.session.kept()
+            kept: f.session.keeps_changes()
             held
             at: [detour.at_ms for detour in f.session.detours]
+            steps: f.session.live_steps()
         })
         say(mut f, standing)
     }
@@ -302,8 +303,7 @@ pub fn film_standing(handle: u64) {
 @export("film_glide")
 pub fn film_glide(handle: u64, t: f64, x: f32, y: f32, vx: f32, vy: f32) {
     with_film(handle, ()) { mut f =>
-        let rest = f.session.pose(t).cursor
-        f.glide = .Some(continuum.Glide.new(t, .{ x, y }, .{ x: vx, y: vy }, rest))
+        f.glide = .Some(f.session.glide(t, .{ x, y }, .{ x: vx, y: vy }))
     }
 }
 
@@ -312,11 +312,7 @@ pub fn film_glide(handle: u64, t: f64, x: f32, y: f32, vx: f32, vy: f32) {
 pub fn film_glide_pose(handle: u64, since: f32, mut out: [f32]) -> bool {
     with_film(handle, true) { mut f =>
         let .Some(glide) = f.glide else { return true }
-        let t = glide.clock(since)
-        let away = glide.offset(since)
-        let pose = f.session.pose(t)
-        pose.cursor = .{ x: pose.cursor.x + away.x, y: pose.cursor.y + away.y }
-        write_pose(pose, t, mut out)
+        write_pose(f.session.glide_pose(glide, since), glide.clock(since), mut out)
         glide.is_done(since)
     }
 }

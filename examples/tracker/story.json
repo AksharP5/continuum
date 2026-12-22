@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "title": "Halyard: close an issue in ten seconds",
+  "width": 1440,
+  "height": 900,
+  "durationMs": 11000,
+  "backdrop": "#12352b",
+  "ink": "#eef5ec",
+  "accent": "#1f7a5a",
+  "steps": [
+    { "tMs": 1500, "input": "search", "value": "Offline", "overMs": 800 },
+    { "tMs": 3400, "click": "issue" },
+    { "tMs": 5900, "input": "status", "value": "Fixed" },
+    { "tMs": 8200, "click": "back" }
+  ],
+  "captions": [
+    { "tMs": 400, "endMs": 3100, "text": "Find any issue in a few letters." },
+    { "tMs": 3700, "endMs": 5600, "text": "The whole story on one page." },
+    { "tMs": 6000, "endMs": 7900, "text": "Fixed. The team sees it at once." },
+    { "tMs": 8500, "endMs": 10700, "text": "On to the next one." }
+  ]
+}

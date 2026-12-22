@@ -201,6 +201,9 @@ priv fn Session.kept_before(s: Session, beat: u64) -> Vec<Entity> {
 
 pub fn Session.is_live(s: Session) -> bool { s.live is .Some(_) }
 
+/// How many steps the viewer has taken since they took over.
+pub fn Session.live_steps(s: Session) -> u64 { if s.live is .Some(live) { live.steps.len() } else { 0 } }
+
 /// Holds the film at `t` milliseconds and hands the app to the viewer.
 pub fn Session.take_over(mut s: Session, t: f64) requires !s.is_live() {
     let fork = s.program.revision_at(t)
@@ -269,31 +272,46 @@ pub fn Session.take(s: Session) -> Take {
     Take { version: 1, detours }
 }
 
-/// How many of the viewer's changes the film keeps, counting the ones they are making now.
-pub fn Session.kept(s: Session) -> u64 {
-    let kept: u64 = 0
+/// Whether the film keeps anything a viewer changed, counting what they are changing now.
+pub fn Session.keeps_changes(s: Session) -> bool {
     for i in 0..s.anchors.len() {
-        if s.program.beats[i].act is .Return { kept += s.count_changes(s.detour_start(i).to_u32(), i.to_u32() + 1) }
+        if s.program.beats[i].act is .Return && s.differs(s.detour_start(i).to_u32(), i.to_u32() + 1) { return true }
     }
-    if s.live is .Some(live) { kept += s.count_changes(live.fork, s.ledger.head()) }
-    kept
+    if s.live is .Some(live) { return s.differs(live.fork, s.ledger.head()) }
+    false
 }
 
-/// How many of the app's values, apart from what it shows, differ between two revisions.
-priv fn Session.count_changes(s: Session, from: u32, to: u32) -> u64 {
-    let count: u64 = 0
-    for slot in s.ledger.changed(from, to) {
-        if s.ledger.keys[slot.to_u64()].starts_with(VIEW_PREFIX) { continue }
-        if s.ledger.value_at(slot, from) != s.ledger.value_at(slot, to) { count += 1 }
+/// Whether the app's values, apart from what it shows, differ between two revisions.
+priv fn Session.differs(s: Session, from: u32, to: u32) -> bool {
+    s.ledger.changed(from, to).any { slot =>
+        !s.ledger.keys[slot.to_u64()].starts_with(VIEW_PREFIX) && s.ledger.value_at(slot, from) != s.ledger.value_at(slot, to)
     }
-    count
 }
 
 /// Where everything is at `t` milliseconds.
 pub fn Session.pose(s: Session, t: f64) -> Pose { s.program.pose(s.trips, s.start(), t) }
 
-/// The element the story last used, as of revision `rev`.
+/// Starts the way back from the viewer's hand at `t` milliseconds. `velocity` is in pixels a second.
+pub fn Session.glide(s: Session, t: f64, hand: Point, velocity: Point) -> Glide {
+    Glide.new(t, hand, velocity, s.pose(t).cursor)
+}
+
+/// The pose `since` seconds into a glide. What the viewer just changed is there from the start: the
+/// film doesn't cut from the state they found.
+pub fn Session.glide_pose(s: Session, glide: Glide, since: f32) -> Pose {
+    let pose = s.pose(glide.clock(since))
+    let away = glide.offset(since)
+    pose.cursor = Point { x: pose.cursor.x + away.x, y: pose.cursor.y + away.y }
+    if pose.rev == s.program.revision_at(glide.at) {
+        pose.from_rev = pose.rev
+        pose.blend = 1.0
+    }
+    pose
+}
+
+/// The element the story last used, as of revision `rev`. While a viewer drives, the focus is theirs.
 pub fn Session.focus(s: Session, rev: u32) -> Option<str> {
+    if s.is_live() { return .None }
     let i = rev.to_u64()
     while i > 0 {
         i -= 1

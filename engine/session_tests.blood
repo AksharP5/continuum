@@ -121,7 +121,12 @@ test "a viewer's change stays in the film after they rejoin, and what they were 
     assert at(s, "issue/0/title", 12000.0) == "Offline sync, my way"
     assert at(s, "view/page", 3500.0) == "0"
     assert at(s, "issue/0/status", 12000.0) == "Fixed"
-    assert s.kept() == 2
+    assert s.keeps_changes()
+
+    // On the way back the viewer sees their change at once, not the state they found.
+    let glide = s.glide(3500.0, .{ x: 400.0, y: 300.0 }, .{ x: 0.0, y: 0.0 })
+    let first = s.glide_pose(glide, 0.0)
+    assert first.blend == 1.0 && (s.ledger.read("issue/0/title", first.rev) ?? "") == "Offline sync, my way"
 }
 
 test "a change the story can't run with is held back, and the others stay" {
@@ -138,7 +143,7 @@ test "a change the story can't run with is held back, and the others stay" {
     assert s.detours[0].held == ["issue/0"]
     assert at(s, "issue/1/title", 12000.0) == "Dark theme"
     assert at(s, "issue/0/status", 12000.0) == "Fixed"
-    assert s.kept() == 2
+    assert s.keeps_changes()
 }
 
 test "undo takes back one step, and undoing everything gives the original film" {
@@ -153,7 +158,7 @@ test "undo takes back one step, and undoing everything gives the original film" 
     assert !s.undo()
     s.rejoin()
     assert build(mut s)
-    assert s.detours.is_empty() && at(s, "issue/0/title", 12000.0) == "Offline sync"
+    assert s.detours.is_empty() && !s.keeps_changes() && at(s, "issue/0/title", 12000.0) == "Offline sync"
 }
 
 test "a story whose target never appears is broken, and says where" {
@@ -173,7 +178,8 @@ fn data(s: continuum.Session, rev: u32) -> Vec<(str, Option<str>)> {
 }
 
 /// A viewer who takes over up to three times and does anything the app allows. Fails if the film
-/// stops, or if a change vanishes from it without being reported as held back.
+/// stops, if a change vanishes from it without being reported as held back, or if
+/// the film claims the focus while the viewer drives.
 fn wander(mut s: continuum.Session, mut t: std.Tape) -> bool {
     for _ in 0..1 + t.pick(3) {
         let when = t.uint_span(0, 12_000)
@@ -184,6 +190,8 @@ fn wander(mut s: continuum.Session, mut t: std.Tape) -> bool {
             let value: Option<str> = if types { .Some(["", "Offline", "Dark", "x"][t.pick(4)].clone()) } else { .None }
             touch(mut s, i * 300, id, value)
         }
+        // The page asks after every change, however many there are.
+        if s.focus(s.ledger.head()) is .Some(_) { return false }
         let left = data(s, s.ledger.head())
         s.rejoin()
         if !build(mut s) { return false }

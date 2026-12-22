@@ -1,0 +1,108 @@
+@font-face {
+  font-family: "Instrument Sans";
+  font-weight: 400 700;
+  src: url(instrument-sans.woff2) format("woff2");
+}
+
+body { font-family: "Instrument Sans", system-ui, sans-serif; }
+
+.page {
+  --ink: #14201c;
+  --soft: #5c6b65;
+  --line: #e2e7e2;
+  --pine: #1f7a5a;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #fcfdfb;
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 1.45;
+}
+:where(.page *) { box-sizing: border-box; }
+:where(.page button, .page input, .page select) { font: inherit; color: inherit; }
+.page svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.page :is(button, input, select):focus-visible, .page :is(input, select)[data-focus] { outline: 2px solid var(--pine); outline-offset: 2px; }
+
+header { display: flex; align-items: center; gap: 24px; height: 84px; padding: 0 48px; border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; letter-spacing: -0.01em; }
+.brand svg { width: 26px; height: 26px; color: var(--pine); }
+.search { position: relative; flex: 0 1 560px; margin: 0 auto; }
+.search svg { position: absolute; left: 14px; top: 12px; width: 20px; height: 20px; color: var(--soft); }
+.search input { width: 100%; height: 44px; padding: 0 76px 0 44px; border: 1px solid #cfd8d1; border-radius: 9px; background: #fff; }
+.search input::placeholder { color: var(--soft); }
+.search .clear { position: absolute; right: 6px; top: 6px; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--soft); font-size: 15px; cursor: pointer; }
+.primary { height: 44px; padding: 0 18px; border: 0; border-radius: 9px; background: var(--pine); color: #fff; font-weight: 600; cursor: pointer; }
+.quiet { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; margin-left: -12px; border: 0; border-radius: 8px; background: none; color: var(--soft); font-weight: 500; cursor: pointer; }
+.quiet:hover, .clear:hover { background: #eef2ee; color: var(--ink); }
+.quiet svg { width: 20px; height: 20px; }
+header .key { margin-right: auto; }
+.quiet[data-id="archive"] { margin: 0 -12px 0 0; }
+
+.heading { display: flex; align-items: center; justify-content: space-between; padding: 34px 48px 18px; }
+h1 { margin: 0; font-size: 34px; letter-spacing: -0.025em; font-weight: 650; }
+nav { display: flex; gap: 4px; }
+nav button { height: 38px; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: var(--soft); font-weight: 500; cursor: pointer; }
+nav button[aria-pressed="true"] { background: #e8eee8; color: var(--ink); }
+
+.rows { padding: 0 32px 32px; overflow: auto; }
+.row {
+  display: grid;
+  grid-template-columns: 22px 62px 1fr 128px 74px 44px;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  height: 64px;
+  padding: 0 16px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.row:hover { background: #f3f6f2; }
+.bars { width: 18px; height: 16px; }
+.bars rect { fill: #cdd6cf; stroke: none; }
+.bar-cell { color: var(--soft); }
+.bars .on { fill: currentColor; }
+.bar-cell.urgent { color: #d43d2a; }
+.bar-cell.high { color: #c77a10; }
+.key { color: var(--soft); font-variant-numeric: tabular-nums; font-size: 16px; }
+.name { font-weight: 550; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name.done { color: var(--soft); text-decoration: line-through; text-decoration-color: #9aaba2; }
+.owner, .age { color: var(--soft); font-size: 16px; }
+.age { text-align: right; }
+
+.status { justify-self: start; font-size: 16px; font-weight: 550; }
+.status::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 9px; border-radius: 50%; border: 2px solid currentColor; }
+.status.open { color: #8a5a00; }
+.status.in-progress { color: #2a5fc0; }
+.status.blocked { color: #b3372a; }
+.status.fixed { color: var(--pine); }
+.status.fixed::before { background: currentColor; }
+.empty { padding: 48px 16px; color: var(--soft); }
+
+.columns { display: grid; grid-template-columns: 1fr 300px; gap: 72px; padding: 52px 48px; flex: 1; min-height: 0; }
+article { display: flex; flex-direction: column; min-height: 0; }
+.title { width: calc(100% + 24px); margin: 0 -12px; padding: 4px 12px; border: 0; border-radius: 8px; background: none; font-size: 40px; font-weight: 650; letter-spacing: -0.028em; }
+.title:hover { background: #f3f6f2; }
+.body { max-width: 62ch; margin: 18px 0 0; font-size: 19px; line-height: 1.55; color: #33423c; }
+.notes { list-style: none; margin: 36px 0 0; padding: 0; overflow: auto; }
+.notes li { padding: 14px 0; border-top: 1px solid var(--line); }
+.notes b { font-weight: 650; margin-right: 6px; }
+.notes .event { color: var(--soft); }
+.notes .event b { font-weight: 550; margin-right: 0; }
+.composer { display: flex; gap: 10px; margin-top: 14px; }
+.composer input { flex: 1; height: 48px; padding: 0 14px; border: 1px solid #cfd8d1; border-radius: 9px; background: #fff; }
+.composer button { height: 48px; padding: 0 18px; border: 1px solid #cfd8d1; border-radius: 9px; background: #fff; font-weight: 600; cursor: pointer; }
+
+aside { display: flex; flex-direction: column; gap: 22px; }
+.field span { display: block; margin-bottom: 7px; color: var(--soft); font-size: 15px; }
+.field select { appearance: none; width: 100%; height: 48px; padding: 0 40px 0 12px; border: 1px solid #cfd8d1; border-radius: 9px; background: #fff; font-weight: 600; cursor: pointer; }
+.field { position: relative; }
+.field::after { content: ""; position: absolute; right: 17px; bottom: 21px; width: 8px; height: 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none; }
+.field:has(.fixed)::after { border-color: #fff; }
+.field .fixed { background: var(--pine); border-color: var(--pine); color: #fff; }
+.field .fixed option { background: #fff; color: #14201c; }
+.field .blocked { color: #b3372a; }
+.field .urgent { color: #d43d2a; }

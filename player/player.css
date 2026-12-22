@@ -1,0 +1,107 @@
+:host {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  background: var(--backdrop);
+  color: var(--ink);
+  color-scheme: dark;
+  --viewer: #ff7a45;
+  font-size: 15px;
+  line-height: 1.3;
+}
+* { box-sizing: border-box; }
+
+/* The film: laid out at its own size and scaled to fit, so a movie frame and a page match. */
+.stage { position: relative; min-width: 0; min-height: 0; }
+.film { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(var(--scale, 1)); }
+.window {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #fff;
+  color-scheme: light;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.12) inset, 0 30px 70px rgb(0 0 0 / 0.32), 0 4px 14px rgb(0 0 0 / 0.2);
+}
+.window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 4px var(--viewer);
+  opacity: 0;
+  pointer-events: none;
+}
+:host([data-mode="live"]) .window::after { opacity: 1; transition: opacity 160ms; }
+::slotted(div) { position: absolute; inset: 0; overflow: hidden; }
+::slotted([slot="ghost"]) { pointer-events: none; visibility: hidden; }
+
+.caption {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  white-space: pre;
+}
+.cursor, .ring { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
+.cursor { width: 40px; height: 48px; margin: -4px 0 0 -4px; transform-origin: 4px 4px; }
+.cursor .body { fill: #16181d; stroke: #fff; }
+.is-detour .cursor .body { fill: var(--viewer); }
+.ring { width: 100px; height: 100px; margin: -50px 0 0 -50px; border-radius: 50%; background: var(--accent); }
+.is-detour .ring { background: var(--viewer); }
+:host([data-mode="live"]) .cursor { opacity: 0; transition: opacity 140ms; }
+
+/* The controls */
+.controls { padding: 0 max(24px, 4vw) 18px; }
+.row { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+button {
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button:hover { background: rgb(255 255 255 / 0.1); }
+button[hidden] { display: none; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.main { background: var(--ink); color: var(--backdrop); }
+.main:hover { background: var(--ink); opacity: 0.88; }
+:host([data-mode="live"]) .main { background: var(--viewer); color: #1c0d05; }
+.play { display: grid; place-items: center; width: 44px; padding: 0; margin-left: -10px; }
+.play svg { width: 22px; height: 22px; fill: currentColor; }
+.time { font-variant-numeric: tabular-nums; opacity: 0.78; }
+.line { height: 46px; margin-bottom: 2px; cursor: pointer; touch-action: none; border-radius: 6px; }
+.line svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.line path { fill: none; stroke-width: 3; stroke-linecap: round; }
+.line .track { stroke: color-mix(in srgb, var(--ink) 28%, transparent); }
+.line .played { stroke: var(--ink); }
+.line .detour { stroke: var(--viewer); }
+.line .mark { fill: var(--backdrop); stroke: color-mix(in srgb, var(--ink) 60%, var(--backdrop)); stroke-width: 2; }
+.line .head { fill: var(--ink); }
+:host([data-mode="live"]) .line .head { fill: var(--viewer); }
+.note { flex: 1; padding: 0 8px; text-align: right; opacity: 0.86; }
+.note button { text-decoration: underline; text-underline-offset: 3px; }
+.live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.problem { position: absolute; inset: 0; display: grid; place-content: center; gap: 8px; padding: 24px; text-align: center; background: var(--backdrop); font-size: 18px; }
+
+@media (max-width: 700px) {
+  .row { flex-wrap: wrap; }
+  .note { order: -1; flex-basis: 100%; padding: 0; text-align: left; }
+  .take { margin-left: auto; }
+}
+
+/* A movie has no page around it. */
+:host([data-movie]) { position: absolute; inset: 0 auto auto 0; display: block; }
+:host([data-movie]) .controls { display: none; }
+:host([data-movie]) .film { left: 0; top: 0; transform: none; }
