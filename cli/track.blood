@@ -6,7 +6,7 @@ const MARGIN: f32 = 64.0
 const FROM_BOTTOM: f32 = 22.0
 const BRANCH: f32 = 44.0
 const RISE: f32 = 18.0
-const BAND: f32 = 34.0
+const HEAD: f32 = 14.0
 const CURVE_POINTS: u64 = 12
 
 /// A detour's branch, as points from where it leaves the line to where it returns.
@@ -30,7 +30,9 @@ priv fn branch_at(x: f32, y: f32, scale: f32) -> Vec<Spot> {
 
 /// The rows the timeline is drawn in.
 pub fn track_block(w: u64, h: u64, scale: f32) -> Block {
-    Block.around(0.0, h.to_f32() - BAND * scale - FROM_BOTTOM * scale + 12.0 * scale, w.to_f32(), h.to_f32() - 8.0 * scale, w, h)
+    let y = h.to_f32() - FROM_BOTTOM * scale
+    let reach = (HEAD / 2.0 + 1.0) * scale
+    Block.around(0.0, y - RISE * scale - reach, w.to_f32(), y + reach, w, h)
 }
 
 /// Draws the timeline at `t` on `p`, which shows the block `at` of a frame `w` by `h`.
@@ -60,5 +62,5 @@ pub fn Picture.track(mut p: Picture, at: Block, w: u64, h: u64, scale: f32, movi
         }
         p.stroke(at, branch, 3.0 * scale, viewer, 1.0)
     }
-    p.stroke(at, [head], 14.0 * scale, colour, 1.0)
+    p.stroke(at, [head], HEAD * scale, colour, 1.0)
 }

@@ -59,7 +59,8 @@ priv fn beside(path: str, ending: str) -> str {
 priv fn seconds(ms: u64) -> str { "${ms / 1000}.${ms % 1000 / 100}" }
 
 priv fn write(path: str, text: str) needs { std.sys.Fs } fails { Fault } {
-    std.sys.write_text(path, text) catch { _ => fail Fault { msg: "can't write $path" } }
+    // `write_text` makes a file only its owner can read, which a web server then can't serve.
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of()) catch { _ => fail Fault { msg: "can't write $path" } }
 }
 
 priv fn do_new(folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { Fault } {

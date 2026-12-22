@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "title": "Continuum: a film you can take over",
+  "width": 1440,
+  "height": 900,
+  "durationMs": 11000,
+  "app": "../examples/tracker/app.js",
+  "style": "../examples/tracker/app.css",
+  "backdrop": "#12352b",
+  "ink": "#eef5ec",
+  "accent": "#1f7a5a",
+  "steps": [
+    {"tMs": 1500, "input": "search", "value": "Offline", "overMs": 800},
+    {"tMs": 3400, "click": "issue"},
+    {"tMs": 5900, "input": "status", "value": "Fixed"},
+    {"tMs": 8200, "click": "back"}
+  ],
+  "captions": [
+    {"tMs": 400, "endMs": 3100, "text": "This film runs a real app."},
+    {"tMs": 3700, "endMs": 4950, "text": "Stop it anywhere."},
+    {"tMs": 5050, "endMs": 7900, "text": "Let go, and the story carries on."},
+    {"tMs": 8500, "endMs": 10700, "text": "With your changes in it."}
+  ]
+}
