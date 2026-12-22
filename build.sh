@@ -5,6 +5,8 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p dist
 
+blood pkg fetch
+
 pack() { printf '\npub const %s: str = "%s"\n' "$1" "$(base64 < "$2" | tr -d '\n')"; }
 bundle() {
   {
