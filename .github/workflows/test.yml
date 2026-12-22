@@ -1,0 +1,35 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install clang, wasm-ld and ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld ffmpeg
+      - name: Install Blood
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/e586e2d8076a789720155edb95ad0f23c80dc050/tools/install/install.sh
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: ./build.sh
+      - run: blood test
+      - run: node --test test/*.test.mjs
