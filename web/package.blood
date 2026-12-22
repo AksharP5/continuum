@@ -1,0 +1,9 @@
+/// The engine as a WebAssembly module: `Session` behind a handle, with text and poses copied
+/// through buffers the player owns. No imports, so it can't reach anything outside itself.
+Package {
+    name: "continuum-web"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "continuum" }]
+    ffi: Ffi { symbols: ["film_*"] }
+}

@@ -1,0 +1,132 @@
+/// Versioned app state. Every value an app writes is kept with the revision that wrote it, so a
+/// checkpoint is a revision number, seeking is a binary search per key, and going back to branch
+/// drops the newer versions without copying the older ones.
+namespace continuum
+
+/// One value a key held, from `rev` until the key's next version. `.None` means the key was erased.
+pub struct Version {
+    pub rev: u32
+    pub value: Option<str>
+}
+
+/// Every version of every key, oldest first. Revision 0 is the app's initial state.
+pub struct Ledger {
+    pub keys: Vec<str> = []
+    priv index: Map<str, u32> = Map.new()
+    /// Slots by key, so an app that lists its keys gets the same order however it got there.
+    priv sorted: Vec<u32> = []
+    priv versions: Vec<Vec<Version>> = []
+    /// `written[r]` lists the keys revision `r` changed.
+    priv written: Vec<Vec<u32>> = [[]]
+}
+
+/// The newest revision, which `write` adds to.
+pub fn Ledger.head(l: Ledger) -> u32 { (l.written.len() - 1).to_u32() }
+
+/// Starts the next revision.
+pub fn Ledger.commit(mut l: Ledger) { l.written.push([]) }
+
+/// Sets `key` in the head revision, or erases it when `value` is `.None`. Writing the value a key
+/// already has records nothing.
+pub fn Ledger.write(mut l: Ledger, key: str, move value: Option<str>) {
+    let head = l.head()
+    let slot = match l.index.lookup(key) {
+        .Some(slot) => slot
+        .None => {
+            if value is .None { return }
+            let slot = l.keys.len().to_u32()
+            l.index.insert(key.clone(), slot)
+            let place = partition(l.sorted.len()) { i => l.keys[l.sorted[i].to_u64()] < key }
+            l.sorted.insert(place, slot) ?? ()
+            l.keys.push(key.clone())
+            l.versions.push([])
+            slot
+        }
+    }
+    let at = slot.to_u64()
+    let count = l.versions[at].len()
+    if count > 0 {
+        let last = l.versions[at][count - 1]
+        if last.value == value { return }
+        if last.rev == head {
+            l.versions[at][count - 1].value = move value
+            return
+        }
+    } else if value is .None {
+        return
+    }
+    l.versions[at].push(Version { rev: head, value })
+    l.written[head.to_u64()].push(slot)
+}
+
+/// How many of `0..count` come before the first one that `is_before` refuses.
+@inline
+pub fn partition(count: u64, is_before: u64 -> bool) -> u64 {
+    let lo: u64 = 0
+    let hi = count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if is_before(mid) { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// How many versions of a key are at or before `rev`.
+priv fn versions_until(versions: [Version], rev: u32) -> u64 {
+    partition(versions.len()) { i => versions[i].rev <= rev }
+}
+
+/// What the key in `slot` held at `rev`.
+pub fn Ledger.value_at(l: Ledger, slot: u32, rev: u32) -> Option<str> {
+    let versions = l.versions[slot.to_u64()]
+    let count = versions_until(versions, rev)
+    if count == 0 { return .None }
+    versions[count - 1].value.clone()
+}
+
+/// What `key` held at `rev`.
+pub fn Ledger.read(l: Ledger, key: str, rev: u32) -> Option<str> {
+    let .Some(slot) = l.index.lookup(key) else { return .None }
+    l.value_at(slot, rev)
+}
+
+/// The keys written after `from`, up to and including `to`, each once, in the order they were
+/// first written.
+pub fn Ledger.changed(l: Ledger, from: u32, to: u32) -> Vec<u32> {
+    let seen: Set<u32> = Set.new()
+    let slots: Vec<u32> = []
+    for rev in from.to_u64() + 1..to.to_u64() + 1 {
+        for slot in l.written[rev] {
+            if seen.insert(slot) { slots.push(slot) }
+        }
+    }
+    slots
+}
+
+/// Drops every revision after `rev`.
+pub fn Ledger.rewind(mut l: Ledger, rev: u32) {
+    while l.head() > rev {
+        let dropped = l.written.pop() ?? []
+        for slot in dropped {
+            l.versions[slot.to_u64()].truncate(versions_until(l.versions[slot.to_u64()], rev))
+        }
+    }
+}
+
+/// Writes the whole state at `rev` to `out` as a JSON object of strings, in key order.
+pub fn Ledger.write_state(l: Ledger, rev: u32, mut out: std.bytes.Bytes) {
+    out.push_byte('{')
+    let first = true
+    for slot in l.sorted {
+        let versions = l.versions[slot.to_u64()]
+        let count = versions_until(versions, rev)
+        if count == 0 { continue }
+        let .Some(value) = versions[count - 1].value else { continue }
+        if !first { out.push_byte(',') }
+        first = false
+        std.json.push_str(mut out, l.keys[slot.to_u64()])
+        out.push_byte(':')
+        std.json.push_str(mut out, value)
+    }
+    out.push_byte('}')
+}

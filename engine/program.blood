@@ -1,0 +1,147 @@
+/// A story laid out as beats: the single inputs an app handles one after another. Beat `i` runs in
+/// revision `i + 1` of the ledger, so the state at any time is the state after the last beat
+/// before it.
+namespace continuum
+
+pub enum Act {
+    /// The cursor clicks into a field. The app hears nothing until text arrives.
+    Focus
+    Click
+    Input { value: str }
+    /// The film takes over again: what the app shows goes back to the story, and what the
+    /// detour changed stays.
+    Return
+}
+
+pub struct Beat {
+    pub at: u64
+    pub target: str
+    pub act: Act
+    /// Whether the cursor travels to the target and presses it.
+    pub press: bool = false
+    /// The detour this beat belongs to.
+    pub detour: Option<u32> = .None
+}
+
+/// A stretch of film time in which a detour is performed.
+@derive(Copy, Eq)
+pub struct Span { pub start: u64, pub end: u64 }
+
+pub struct Program {
+    pub beats: Vec<Beat> = []
+    pub duration_ms: u64 = 0
+    pub captions: Vec<Caption> = []
+    pub spans: Vec<Span> = []
+}
+
+/// Performed detours are tightened: nobody wants to watch a stranger think.
+const LEAD_IN_MS: u64 = 700
+const MIN_GAP_MS: u64 = 650
+const MAX_GAP_MS: u64 = 1100
+const MIN_KEY_MS: u64 = 40
+const MAX_KEY_MS: u64 = 130
+const LINGER_MS: u64 = 1100
+const SETTLE_MS: u64 = 600
+
+/// Lays out `story` with `detours`, which are in time order. A detour takes no film time: its
+/// changes appear at the moment the film held. When `performed`, the film stops for it instead and
+/// shows every step.
+pub fn Program.of(story: Story, detours: [Detour], performed: bool) -> Program {
+    let p = Program {}
+    for step in story.steps { p.push_step(step, step.t_ms, step.over_ms, .None) }
+    let captions = story.captions.clone()
+    let added: u64 = 0
+    for i in 0..detours.len() {
+        let detour = detours[i]
+        let start = detour.at_ms + added
+        let later: Vec<Beat> = []
+        for beat in move std.mem.take(mut p.beats) {
+            if beat.at <= start { p.beats.push(beat) } else { later.push(beat) }
+        }
+        let id: Option<u32> = .Some(i.to_u32())
+        let now = start
+        if performed {
+            now += LEAD_IN_MS
+            for k in 0..detour.steps.len() {
+                let step = detour.steps[k]
+                let typing = k > 0 && step.continues(detour.steps[k - 1])
+                if k > 0 {
+                    let gap = step.t_ms - std.num.min(detour.steps[k - 1].t_ms + detour.steps[k - 1].over_ms, step.t_ms)
+                    now += if typing { std.num.clamp(gap, MIN_KEY_MS, MAX_KEY_MS) } else { std.num.clamp(gap, MIN_GAP_MS, MAX_GAP_MS) }
+                }
+                p.push_step(step, now, step.over_ms, id)
+                if typing { p.beats[p.beats.len() - 1].press = false }
+                now += step.over_ms
+            }
+            now += LINGER_MS
+        } else {
+            for step in detour.steps { p.push_step(step, start, 0, id) }
+        }
+        p.beats.push(Beat { at: now, target: "", act: .Return, detour: id })
+        if performed {
+            now += SETTLE_MS
+            captions = hold_captions(captions, start, now, detour.caption)
+            p.spans.push(Span { start, end: now })
+        }
+        let held_for = now - start
+        for beat in mut later {
+            beat.at += held_for
+        }
+        p.beats.append_move(move later)
+        added += held_for
+    }
+    p.captions = captions
+    p.duration_ms = story.duration_ms + added
+    p
+}
+
+/// Makes room in the captions for `start..end`, which shows `text`.
+priv fn hold_captions(captions: [Caption], start: u64, end: u64, text: str) -> Vec<Caption> {
+    let out: Vec<Caption> = []
+    let after: Vec<Caption> = []
+    for caption in captions {
+        if caption.t_ms < start {
+            out.push(Caption { t_ms: caption.t_ms, end_ms: std.num.min(caption.end_ms, start), text: caption.text.clone() })
+        }
+        if caption.end_ms > start {
+            let from = std.num.max(caption.t_ms, start)
+            after.push(Caption { t_ms: from + end - start, end_ms: caption.end_ms + end - start, text: caption.text.clone() })
+        }
+    }
+    out.push(Caption { t_ms: start, end_ms: end, text: text.clone() })
+    out.append_move(move after)
+    out
+}
+
+/// Text typed over time becomes one beat per letter.
+priv fn Program.push_step(mut p: Program, step: Step, at: u64, over: u64, detour: Option<u32>) {
+    let target = step.target()
+    let .Some(value) = step.value else {
+        p.beats.push(Beat { at, target, act: .Click, press: true, detour })
+        return
+    }
+    let letters = std.text.grapheme_count(value)
+    if over == 0 || letters == 0 {
+        p.beats.push(Beat { at, target, act: .Input(value.clone()), press: true, detour })
+        return
+    }
+    p.beats.push(Beat { at, target: target.clone(), act: .Focus, press: true, detour })
+    let end: u64 = 0
+    for n in 1..=letters {
+        end = std.text.next_grapheme(value, end)
+        p.beats.push(Beat {
+            at: at + key_time(n, letters, over)
+            target: target.clone()
+            act: .Input(value[0..end].clone())
+            detour
+        })
+    }
+}
+
+/// When the `n`th of `count` letters lands. Hands aren't metronomes: all but the last letter land
+/// up to a fifth of a beat early or late, the same way every time.
+priv fn key_time(n: u64, count: u64, over: u64) -> u64 {
+    if n == count { return over }
+    let drift = (n * 7 + n / 3) % 5
+    over * (n * 10 + drift - 2) / (count * 10)
+}

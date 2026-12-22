@@ -1,0 +1,28 @@
+namespace continuum
+
+fn state(l: Ledger, rev: u32) -> str {
+    let out = std.bytes.Bytes.new()
+    l.write_state(rev, mut out)
+    out.to_str() ?? "not text"
+}
+
+test "Ledger reads any revision after later writes, erases and a rewind" {
+    let l = Ledger {}
+    l.write("status", .Some("Open"))
+    l.write("title", .Some("Offline sync"))
+    l.commit()
+    l.write("status", .Some("Fixed"))
+    l.commit()
+    l.write("title", .None)
+    l.write("note", .Some("say \"hi\""))
+
+    assert state(l, 0) == "{\"status\":\"Open\",\"title\":\"Offline sync\"}"
+    assert state(l, 1) == "{\"status\":\"Fixed\",\"title\":\"Offline sync\"}"
+    assert state(l, 2) == "{\"note\":\"say \\\"hi\\\"\",\"status\":\"Fixed\"}"
+
+    l.rewind(1)
+    l.commit()
+    l.write("title", .Some("Sync"))
+    assert state(l, 2) == "{\"status\":\"Fixed\",\"title\":\"Sync\"}"
+    assert l.read("title", 1) == .Some("Offline sync")
+}

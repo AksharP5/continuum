@@ -1,0 +1,59 @@
+namespace continuum
+
+fn two_clicks() -> (Program, Vec<Trip>) {
+    let beats: Vec<Beat> = [
+        Beat { at: 1000, target: "a", act: .Click, press: true },
+        Beat { at: 3000, target: "b", act: .Click, press: true },
+    ]
+    let program = Program { beats, duration_ms: 4000 }
+    let trips = plan_trips(program, [.Some(.{ x: 200.0, y: 100.0 }), .Some(.{ x: 1200.0, y: 700.0 })], .{ x: 900.0, y: 600.0 })
+    (program, trips)
+}
+
+fn gap(a: Point, b: Point) -> f32 { std.f32.hypot(a.x - b.x, a.y - b.y) }
+
+test "the cursor is on its target when it clicks, and never jumps on the way" {
+    let (program, trips) = two_clicks()
+    let start = Point { x: 900.0, y: 600.0 }
+    assert program.pose(trips, start, 0.0).cursor == start
+    assert program.pose(trips, start, 1000.0).cursor == Point { x: 200.0, y: 100.0 }
+    assert program.pose(trips, start, 3000.0).cursor == Point { x: 1200.0, y: 700.0 }
+    assert program.pose(trips, start, 1000.0).press == 1.0
+    for ms in 0..4000 {
+        let here = program.pose(trips, start, ms.to_f64()).cursor
+        let next = program.pose(trips, start, (ms + 1).to_f64()).cursor
+        assert gap(here, next) < 6.0
+    }
+}
+
+test "a click fades from the state before it to the state after it" {
+    let (program, trips) = two_clicks()
+    let start = Point { x: 0.0, y: 0.0 }
+    let before = program.pose(trips, start, 999.0)
+    assert before.rev == 0 && before.blend == 1.0
+    let during = program.pose(trips, start, 1090.0)
+    assert during.rev == 1 && during.from_rev == 0 && during.blend > 0.3 && during.blend < 0.7
+    assert program.pose(trips, start, 1200.0).blend == 1.0
+}
+
+test "handing back starts from the viewer's hand at its speed and ends as the film" {
+    let hand = Point { x: 300.0, y: 500.0 }
+    let film = Point { x: 900.0, y: 200.0 }
+    let glide = Glide.new(5000.0, hand, .{ x: 800.0, y: 0.0 }, film)
+    let first = glide.offset(0.0)
+    assert gap(.{ x: film.x + first.x, y: film.y + first.y }, hand) < 0.01
+    let soon = glide.offset(0.001)
+    assert ((soon.x - first.x) / 0.001 - 800.0).abs() < 40.0
+
+    let last = glide.clock(0.0)
+    assert last == 5000.0
+    let t: f32 = 0.0
+    while !glide.is_done(t) {
+        t += 0.01
+        assert glide.clock(t) >= last && glide.clock(t) - last <= 10.001
+        last = glide.clock(t)
+    }
+    let rest = glide.offset(t)
+    assert rest.x.abs() < 0.5 && rest.y.abs() < 0.5
+    assert t < 1.6
+}

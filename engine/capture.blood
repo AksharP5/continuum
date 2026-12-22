@@ -1,0 +1,93 @@
+/// Captures: snapshots of a screen, which other tools record. A capture has no working app in it,
+/// so Continuum reads what the person did from its focus and text and replays that in the app.
+namespace continuum
+
+/// What Continuum needs of a captured element. Where it was doesn't matter: the film finds the
+/// real one in the app.
+@derive(std.Json)
+pub struct Element {
+    pub id: str
+    pub text: str = ""
+}
+
+/// Everything on screen from `t_ms` until the next frame.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Frame {
+    pub t_ms: u64
+    pub elements: Vec<Element>
+    pub focus: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct Capture {
+    @std.Json(flatten: true)
+    story: Story
+    frames: Vec<Frame>
+}
+
+/// Reads a story file, or a capture as the story it shows.
+pub fn Story.from_file(text: str) -> Story fails { Invalid } {
+    let is_capture = (try std.json.Cursor.new(text).field("frames")).is_ok()
+    if !is_capture { return Story.parse(text)? }
+    let capture = try { std.json.decode<Capture>(text)? } catch {
+        bad => fail Invalid { reason: "not a capture: ${bad.format_in(text)}" }
+    }
+    let story = capture.story
+    if !story.steps.is_empty() { fail Invalid { reason: "a file holds steps or frames, not both" } }
+    story.steps = infer_steps(capture.frames, story.duration_ms)?
+    story.check()?
+    story
+}
+
+pub fn Frame.text_of(f: Frame, id: str) -> Option<str> {
+    for element in f.elements {
+        if element.id == id { return .Some(element.text.clone()) }
+    }
+    .None
+}
+
+/// Turns snapshots into steps. Focus moving to an element is a click on it. Its text changing
+/// while it has the focus is input: several changes are typing, one is a choice from a menu.
+pub fn infer_steps(frames: [Frame], duration_ms: u64) -> Vec<Step> fails { Invalid } {
+    check_frames(frames, duration_ms)?
+    let steps: Vec<Step> = []
+    let focused_at: u64 = 0
+    let changes: u64 = 0
+    for i in 0..frames.len() {
+        let frame = frames[i]
+        let .Some(id) = frame.focus else { continue }
+        if i == 0 || frames[i - 1].focus != frame.focus {
+            steps.push(Step { t_ms: frame.t_ms, click: .Some(id.clone()) })
+            focused_at = frame.t_ms
+            changes = 0
+        }
+        if i == 0 { continue }
+        let .Some(before) = frames[i - 1].text_of(id) else { continue }
+        let .Some(after) = frame.text_of(id) else { continue }
+        if before == after { continue }
+        changes += 1
+        let start = if changes == 1 { frame.t_ms } else { focused_at }
+        steps[steps.len() - 1] = Step {
+            t_ms: start
+            input: .Some(id.clone())
+            value: .Some(after)
+            over_ms: frame.t_ms - start
+        }
+    }
+    steps
+}
+
+priv fn check_frames(frames: [Frame], duration_ms: u64) fails { Invalid } {
+    for i in 0..frames.len() {
+        let frame = frames[i]
+        if i == 0 && frame.t_ms != 0 { fail Invalid { reason: "the first frame must be at 0 ms" } }
+        if i > 0 && frame.t_ms <= frames[i - 1].t_ms {
+            fail Invalid { reason: "frame ${i + 1} at ${frame.t_ms} ms is not after the one before it" }
+        }
+        if frame.t_ms > duration_ms { fail Invalid { reason: "frame ${i + 1} is past durationMs" } }
+        if frame.focus is .Some(id) && frame.text_of(id) is .None {
+            fail Invalid { reason: "frame ${i + 1} focuses \"$id\", which is not one of its elements" }
+        }
+    }
+}

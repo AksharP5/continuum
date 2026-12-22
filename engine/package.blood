@@ -1,0 +1,9 @@
+/// The film engine: story format, timeline, checkpoints, detours and the cursor's path. It does no
+/// I/O, so the same code runs natively in the `continuum` command and as WebAssembly in the player.
+Package {
+    name: "continuum"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "motion", source: .Blood }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

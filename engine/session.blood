@@ -1,0 +1,304 @@
+/// One film being watched. A session runs the story through the app once to learn every state and
+/// target, lets a viewer branch off at any moment, and puts their changes back into the story.
+///
+/// The app lives outside: in the player it is JavaScript. A session therefore asks for one beat at
+/// a time (`ask`), and the host answers with where the target is (`locate`), what the app wrote
+/// (`write`), and `done`.
+namespace continuum
+
+/// Keys under this prefix say what the app is showing: its page, its search text. A detour never
+/// keeps them, because the film decides what is on screen.
+pub const VIEW_PREFIX: str = "view/"
+
+@derive(Copy)
+pub enum Ask {
+    /// Run this beat in the app.
+    Beat { index: u64 }
+    /// The film is ready to play.
+    Ready
+    /// The story itself can't run: the beat's target never appears.
+    Broken { index: u64 }
+}
+
+/// Finding out whose changes stop the story. Entities are held back one at a time until the
+/// blocked beat runs. If none is enough alone, all are.
+priv struct Trial { beat: u64, options: Vec<Entity>, tried: u64 }
+
+priv struct Entity { detour: u64, name: str }
+
+priv struct Live {
+    at: u64
+    fork: u32
+    steps: Vec<Step> = []
+    /// The revision before each step.
+    marks: Vec<u32> = []
+}
+
+pub struct Session {
+    pub story: Story
+    pub performed: bool
+    pub program: Program
+    pub ledger: Ledger = Ledger {}
+    pub detours: Vec<Detour> = []
+    pub trips: Vec<Trip> = []
+    /// Where each beat pressed, for the beats that have run.
+    priv anchors: Vec<Option<Point>> = []
+    priv found: Option<Point> = .None
+    priv trial: Option<Trial> = .None
+    priv live: Option<Live> = .None
+    priv broken: bool = false
+}
+
+/// A film of `story`. Write the app's initial state before the first `ask`.
+pub fn Session.new(move story: Story, move detours: Vec<Detour>, performed: bool) -> Session {
+    detours.sort_by { (a: Detour, b: Detour) -> Ordering => a.at_ms.cmp(b.at_ms) }
+    let program = Program.of(story, detours, performed)
+    Session { story, performed, program, detours }
+}
+
+/// Where the cursor waits before its first trip.
+pub fn Session.start(s: Session) -> Point {
+    Point { x: s.story.width.to_f32() * 0.62, y: s.story.height.to_f32() * 0.7 }
+}
+
+// ── Building ───────────────────────────────────────────────────────────────────────────────────
+
+/// The next thing to do. Asking again before `done` gives the same answer.
+pub fn Session.ask(mut s: Session) -> Ask {
+    while s.anchors.len() < s.program.beats.len() {
+        let index = s.anchors.len()
+        if s.broken { return .Broken(index) }
+        if s.ledger.head().to_u64() == index { s.ledger.commit() }
+        if !(s.program.beats[index].act is .Return) { return .Beat(index) }
+        s.settle_return(index)
+        s.anchors.push(.None)
+    }
+    s.trial = .None
+    let start = s.start()
+    s.trips = plan_trips(s.program, s.anchors, start)
+    .Ready
+}
+
+/// Whether the host must find the beat's target on screen before running it. A viewer's own
+/// steps ran once already, so only a movie, which shows them, looks for theirs.
+pub fn Session.needs_anchor(s: Session, index: u64) -> bool {
+    s.program.beats[index].press && (s.performed || s.program.beats[index].detour is .None)
+}
+
+pub fn Session.write(mut s: Session, key: str, move value: Option<str>) { s.ledger.write(key, value) }
+
+/// Says where the beat's target is, or that it isn't on screen. Answers whether to run the beat.
+/// A viewer's own step always runs. A story step without its target doesn't: `ask` again.
+pub fn Session.locate(mut s: Session, target: Option<Point>) -> bool {
+    s.found = target
+    if target is .None && s.program.beats[s.anchors.len()].detour is .None {
+        s.hold_back()
+        return false
+    }
+    true
+}
+
+/// Ends the beat `ask` returned, once the app has handled it.
+pub fn Session.done(mut s: Session) { s.anchors.push(std.mem.take(mut s.found)) }
+
+/// The story's next target isn't on screen. A detour's changes are to blame, so hold some back
+/// and run the film again from the first detour. Without any, the story is broken.
+priv fn Session.hold_back(mut s: Session) {
+    let beat = s.anchors.len()
+    let trial = match std.mem.take(mut s.trial) {
+        .Some(trial) if beat <= trial.beat => {
+            if trial.tried == trial.options.len() + 1 {
+                s.broken = true
+                return
+            }
+            if trial.tried > 0 {
+                let last = trial.options[trial.tried - 1]
+                let _ = s.detours[last.detour].held.pop() ?? ""
+            }
+            trial
+        }
+        _ => Trial { beat, options: s.kept_before(beat), tried: 0 }
+    }
+    if trial.options.is_empty() {
+        s.broken = true
+        return
+    }
+    if trial.tried < trial.options.len() {
+        let next = trial.options[trial.tried]
+        s.detours[next.detour].held.push(next.name.clone())
+    } else {
+        for option in trial.options { s.detours[option.detour].held.push(option.name.clone()) }
+    }
+    trial.tried += 1
+    s.trial = .Some(trial)
+    s.rewind_to(s.first_return())
+}
+
+/// Runs the film again from beat `index`.
+priv fn Session.rewind_to(mut s: Session, index: u64) {
+    s.ledger.rewind(index.to_u32())
+    s.anchors.truncate(index)
+}
+
+priv fn Session.first_return(s: Session) -> u64 {
+    for i in 0..s.program.beats.len() {
+        if s.program.beats[i].act is .Return { return i }
+    }
+    s.program.beats.len()
+}
+
+/// The first beat of the detour that ends at beat `end`.
+priv fn Session.detour_start(s: Session, end: u64) -> u64 {
+    let start = end
+    while start > 0 && s.program.beats[start - 1].detour == s.program.beats[end].detour { start -= 1 }
+    start
+}
+
+/// `issue/7/title` belongs to `issue/7`.
+pub fn entity_of(key: str) -> str {
+    let cut = key.len()
+    while cut > 0 && key.byte(cut - 1) != '/' { cut -= 1 }
+    if cut == 0 { key.clone() } else { key[0..cut - 1].clone() }
+}
+
+/// Puts back everything the detour ending at `index` may not keep.
+priv fn Session.settle_return(mut s: Session, index: u64) {
+    let .Some(detour) = s.program.beats[index].detour else { return }
+    let fork = s.detour_start(index).to_u32()
+    for slot in s.ledger.changed(fork, index.to_u32()) {
+        let key = s.ledger.keys[slot.to_u64()].clone()
+        if key.starts_with(VIEW_PREFIX) || s.detours[detour.to_u64()].held.contains(entity_of(key)) {
+            let before = s.ledger.value_at(slot, fork)
+            s.ledger.write(key, before)
+        }
+    }
+}
+
+/// The entities that detours before `beat` changed and still keep, latest first.
+priv fn Session.kept_before(s: Session, beat: u64) -> Vec<Entity> {
+    let kept: Vec<Entity> = []
+    let i = beat
+    while i > 0 {
+        i -= 1
+        if !(s.program.beats[i].act is .Return) { continue }
+        let .Some(detour) = s.program.beats[i].detour else { continue }
+        let from = s.detour_start(i)
+        let names: Set<str> = Set.new()
+        for slot in s.ledger.changed(from.to_u32(), i.to_u32()) {
+            let key = s.ledger.keys[slot.to_u64()]
+            if !key.starts_with(VIEW_PREFIX) { names.insert(entity_of(key)) }
+        }
+        for name in names.items_view() {
+            if !s.detours[detour.to_u64()].held.contains(name) {
+                kept.push(Entity { detour: detour.to_u64(), name: name.clone() })
+            }
+        }
+    }
+    kept
+}
+
+// ── Taking over ────────────────────────────────────────────────────────────────────────────────
+
+pub fn Session.is_live(s: Session) -> bool { s.live is .Some(_) }
+
+/// Holds the film at `t` milliseconds and hands the app to the viewer.
+pub fn Session.take_over(mut s: Session, t: f64) requires !s.is_live() {
+    let fork = s.program.revision_at(t)
+    s.rewind_to(fork.to_u64())
+    s.live = .Some(Live { at: t.to_u64(), fork })
+}
+
+/// Starts recording something the viewer did, `step.t_ms` after they took over. Every keystroke is
+/// its own step, so running them again does exactly what the app did the first time.
+pub fn Session.act(mut s: Session, move step: Step) {
+    let .Some(live) = std.mem.take(mut s.live) else { return }
+    live.marks.push(s.ledger.head())
+    live.steps.push(step)
+    s.live = .Some(live)
+    s.ledger.commit()
+}
+
+/// Takes back the last thing the viewer did: a click, a choice, or a run of typing in one field.
+/// Answers whether there was one.
+pub fn Session.undo(mut s: Session) -> bool {
+    let .Some(live) = std.mem.take(mut s.live) else { return false }
+    let count = live.steps.len()
+    let kept = if count == 0 { 0 } else { count - 1 }
+    while kept > 0 && live.steps[count - 1].continues(live.steps[kept - 1]) { kept -= 1 }
+    if kept < count { s.ledger.rewind(live.marks[kept]) }
+    live.steps.truncate(kept)
+    live.marks.truncate(kept)
+    s.live = .Some(live)
+    kept < count
+}
+
+/// Puts the viewer's steps into the film where it held. `ask` runs the rest of the story again on
+/// top of them.
+pub fn Session.rejoin(mut s: Session) {
+    let .Some(live) = std.mem.take(mut s.live) else { return }
+    let fork = live.fork.to_u64()
+    for detour in mut s.detours {
+        if detour.at_ms > live.at { detour.held.clear() }
+    }
+    if !live.steps.is_empty() {
+        let at = partition(s.detours.len()) { i => s.detours[i].at_ms <= live.at }
+        s.detours.insert(at, Detour { at_ms: live.at, steps: live.steps }) ?? ()
+    }
+    s.program = Program.of(s.story, s.detours, s.performed)
+    s.rewind_to(fork)
+}
+
+/// Replaces every detour. With none, this is the original film again.
+pub fn Session.set_detours(mut s: Session, move detours: Vec<Detour>) {
+    s.live = .None
+    s.trial = .None
+    s.broken = false
+    detours.sort_by { (a: Detour, b: Detour) -> Ordering => a.at_ms.cmp(b.at_ms) }
+    s.detours = detours
+    s.program = Program.of(s.story, s.detours, s.performed)
+    s.rewind_to(0)
+}
+
+/// Everything the viewer did, including what they are doing now.
+pub fn Session.take(s: Session) -> Take {
+    let detours = s.detours.clone()
+    if s.live is .Some(live) && !live.steps.is_empty() {
+        let at = partition(detours.len()) { i => detours[i].at_ms <= live.at }
+        detours.insert(at, Detour { at_ms: live.at, steps: live.steps.clone() }) ?? ()
+    }
+    Take { version: 1, detours }
+}
+
+/// How many of the viewer's changes the film keeps, counting the ones they are making now.
+pub fn Session.kept(s: Session) -> u64 {
+    let kept: u64 = 0
+    for i in 0..s.anchors.len() {
+        if s.program.beats[i].act is .Return { kept += s.count_changes(s.detour_start(i).to_u32(), i.to_u32() + 1) }
+    }
+    if s.live is .Some(live) { kept += s.count_changes(live.fork, s.ledger.head()) }
+    kept
+}
+
+/// How many of the app's values, apart from what it shows, differ between two revisions.
+priv fn Session.count_changes(s: Session, from: u32, to: u32) -> u64 {
+    let count: u64 = 0
+    for slot in s.ledger.changed(from, to) {
+        if s.ledger.keys[slot.to_u64()].starts_with(VIEW_PREFIX) { continue }
+        if s.ledger.value_at(slot, from) != s.ledger.value_at(slot, to) { count += 1 }
+    }
+    count
+}
+
+/// Where everything is at `t` milliseconds.
+pub fn Session.pose(s: Session, t: f64) -> Pose { s.program.pose(s.trips, s.start(), t) }
+
+/// The element the story last used, as of revision `rev`.
+pub fn Session.focus(s: Session, rev: u32) -> Option<str> {
+    let i = rev.to_u64()
+    while i > 0 {
+        i -= 1
+        let beat = s.program.beats[i]
+        if beat.act is .Return { i = s.detour_start(i) } else if beat.press { return .Some(beat.target.clone()) }
+    }
+    .None
+}

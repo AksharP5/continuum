@@ -1,0 +1,322 @@
+/// The player's side of a film. Every export takes the handle `film_open` returned. Text goes in as
+/// UTF-8 bytes and comes out through `film_text`, which copies what the last call left there.
+namespace continuum.web
+
+struct Film {
+    session: continuum.Session
+    glide: Option<continuum.Glide> = .None
+    text: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// `film_ask` answers.
+const READY: u32 = 0
+const RUN: u32 = 1
+const FIND_AND_RUN: u32 = 2
+const BROKEN: u32 = 3
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct About {
+    title: str
+    width: u64
+    height: u64
+    duration_ms: u64
+    backdrop: str
+    ink: str
+    accent: str
+    captions: Vec<continuum.Caption>
+    /// When each guided action happens, for the marks on the timeline.
+    marks: Vec<u64>
+}
+
+@derive(std.Json)
+struct Doing { id: str, kind: str, value: str, detour: bool }
+
+@derive(std.Json)
+struct Standing { kept: u64, held: Vec<str>, at: Vec<u64> }
+
+/// Runs `body` on the film behind `handle`, or answers `missing` if there is none.
+priv fn with_film<R>(handle: u64, move missing: R, body: (mut Film) -> R from { body }) -> R {
+    let .Some(film) = std.hot.try_box_take<Film>(handle) else { return missing }
+    let answer = body(mut film)
+    std.hot.box_put<Film>(handle, move film)
+    answer
+}
+
+priv fn text_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+priv fn say(mut f: Film, text: str) {
+    f.text.clear()
+    f.text.push_str(text)
+}
+
+/// Opens a story or a capture, with the detours in `take` if it isn't empty. 0 means neither could
+/// be read; `film_refusal` says why.
+@export("film_open")
+pub fn film_open(story: [u8], take: [u8], performed: bool) -> u64 {
+    let opened: Option<Film> = try {
+        let parsed = continuum.Story.parse(text_of(story))?
+        .Some(Film { session: continuum.Session.new(parsed, read_take(take)?, performed) })
+    } catch {
+        continuum.Invalid { .. } => .None
+    }
+    let .Some(film) = opened else { return 0 }
+    std.hot.box_new<Film>(film)
+}
+
+/// Why `film_open` refused these files, as a length and that many bytes in `out`.
+@export("film_refusal")
+pub fn film_refusal(story: [u8], take: [u8], mut out: [u8]) -> u32 {
+    let reason = try {
+        let _ = continuum.Story.parse(text_of(story))?
+        let _ = read_take(take)?
+        ""
+    } catch {
+        continuum.Invalid { reason } => reason
+    }
+    copy_out(reason, mut out)
+}
+
+priv fn read_take(bytes: [u8]) -> Vec<continuum.Detour> fails { continuum.Invalid } {
+    if bytes.is_empty() { return [] }
+    continuum.Take.parse(text_of(bytes))?.detours
+}
+
+priv fn copy_out(text: [u8], mut out: [u8]) -> u32 {
+    let n = std.num.min(text.len(), out.len())
+    for i in 0..n { out[i] = text[i] }
+    text.len().to_u32()
+}
+
+@export("film_close")
+pub fn film_close(handle: u64) -> bool { std.hot.try_box_drop<Film>(handle) }
+
+/// Copies the last text into `out`, as much as fits, and answers its whole length.
+@export("film_text")
+pub fn film_text(handle: u64, mut out: [u8]) -> u32 {
+    with_film(handle, 0) { mut f =>
+        copy_out(f.text.view_of(), mut out)
+    }
+}
+
+/// Leaves what the page needs to draw around the film.
+@export("film_about")
+pub fn film_about(handle: u64) {
+    with_film(handle, ()) { mut f =>
+        let story = f.session.story
+        let about = std.json.encode(About {
+            title: story.title.clone()
+            width: story.width
+            height: story.height
+            duration_ms: f.session.program.duration_ms
+            backdrop: story.backdrop.clone()
+            ink: story.ink.clone()
+            accent: story.accent.clone()
+            captions: f.session.program.captions.clone()
+            marks: [step.t_ms for step in story.steps]
+        })
+        say(mut f, about)
+    }
+}
+
+/// Sets a value in the app's state.
+@export("film_write")
+pub fn film_write(handle: u64, key: [u8], value: [u8]) {
+    with_film(handle, ()) { mut f =>
+        f.session.write(text_of(key), .Some(text_of(value)))
+    }
+}
+
+@export("film_erase")
+pub fn film_erase(handle: u64, key: [u8]) {
+    with_film(handle, ()) { mut f =>
+        f.session.write(text_of(key), .None)
+    }
+}
+
+/// The next thing to do before the film can play, with its details as text.
+@export("film_ask")
+pub fn film_ask(handle: u64) -> u32 {
+    with_film(handle, BROKEN) { mut f =>
+        match f.session.ask() {
+            .Ready => READY
+            .Broken(index) => {
+                let beat = f.session.program.beats[index]
+                let reason = "nothing on screen has data-id=\"${beat.target}\" at ${beat.at} ms"
+                say(mut f, reason)
+                BROKEN
+            }
+            .Beat(index) => {
+                let beat = f.session.program.beats[index]
+                let (kind, value) = match beat.act {
+                    .Input(text) => ("input", text.clone())
+                    .Focus => ("focus", "")
+                    _ => ("click", "")
+                }
+                let doing = std.json.encode(Doing { id: beat.target.clone(), kind, value, detour: beat.detour is .Some(_) })
+                say(mut f, doing)
+                if f.session.needs_anchor(index) { FIND_AND_RUN } else { RUN }
+            }
+        }
+    }
+}
+
+/// Says where the target of the beat being asked is. Answers whether to run the beat.
+@export("film_locate")
+pub fn film_locate(handle: u64, found: bool, x: f32, y: f32) -> bool {
+    with_film(handle, false) { mut f =>
+        f.session.locate(if found { .Some(.{ x, y }) } else { .None })
+    }
+}
+
+@export("film_done")
+pub fn film_done(handle: u64) {
+    with_film(handle, ()) { mut f =>
+        f.session.done()
+    }
+}
+
+/// The newest revision.
+@export("film_head")
+pub fn film_head(handle: u64) -> u32 {
+    with_film(handle, 0) { mut f =>
+        f.session.ledger.head()
+    }
+}
+
+/// Leaves the app's state at `rev` as text.
+@export("film_state")
+pub fn film_state(handle: u64, rev: u32) {
+    with_film(handle, ()) { mut f =>
+        f.text.clear()
+        f.session.ledger.write_state(rev, mut f.text)
+    }
+}
+
+/// Leaves the id of the element the story last used.
+@export("film_focus")
+pub fn film_focus(handle: u64, rev: u32) {
+    with_film(handle, ()) { mut f =>
+        let id = f.session.focus(rev) ?? ""
+        say(mut f, id)
+    }
+}
+
+/// Where everything is at `t` milliseconds, in the order `write_pose` lists.
+@export("film_pose")
+pub fn film_pose(handle: u64, t: f64, mut out: [f32]) {
+    with_film(handle, ()) { mut f =>
+        write_pose(f.session.pose(t), t, mut out)
+    }
+}
+
+priv fn write_pose(p: continuum.Pose, t: f64, mut out: [f32]) {
+    let fields: [f32; 14] = [
+        p.cursor.x, p.cursor.y, p.press, p.ring_at.x, p.ring_at.y, p.ring_radius, p.ring_alpha,
+        p.rev.to_f32(), p.from_rev.to_f32(), p.blend, p.caption.to_f32(), p.caption_alpha,
+        if p.detour { 1.0 } else { 0.0 }, t.to_f32(),
+    ]
+    for i in 0..std.num.min(out.len(), fields.len()) { out[i] = fields[i] }
+}
+
+/// Holds the film at `t` and gives the app to the viewer.
+@export("film_take_over")
+pub fn film_take_over(handle: u64, t: f64) {
+    with_film(handle, ()) { mut f =>
+        f.session.take_over(t)
+    }
+}
+
+/// Starts recording a click, or an input when `types`, `since` milliseconds after taking over.
+@export("film_act")
+pub fn film_act(handle: u64, since: f64, types: bool, id: [u8], value: [u8]) {
+    with_film(handle, ()) { mut f =>
+        let t_ms = since.to_u64()
+        f.session.act(if types {
+            continuum.Step { t_ms, input: .Some(text_of(id)), value: .Some(text_of(value)) }
+        } else {
+            continuum.Step { t_ms, click: .Some(text_of(id)) }
+        })
+    }
+}
+
+@export("film_undo")
+pub fn film_undo(handle: u64) -> bool {
+    with_film(handle, false) { mut f =>
+        f.session.undo()
+    }
+}
+
+/// Gives the film back. `film_ask` then runs the rest of the story on top of the viewer's changes.
+@export("film_rejoin")
+pub fn film_rejoin(handle: u64) {
+    with_film(handle, ()) { mut f =>
+        f.session.rejoin()
+    }
+}
+
+/// Drops everything the viewer did.
+@export("film_reset")
+pub fn film_reset(handle: u64) {
+    with_film(handle, ()) { mut f =>
+        f.session.set_detours([])
+    }
+}
+
+/// Puts a saved take back. Answers false, and changes nothing, if it can't be read.
+@export("film_restore")
+pub fn film_restore(handle: u64, take: [u8]) -> bool {
+    with_film(handle, false) { mut f =>
+        let detours: Option<Vec<continuum.Detour>> = (try read_take(take)).ok()
+        let .Some(found) = detours else { return false }
+        f.session.set_detours(found)
+        true
+    }
+}
+
+/// Leaves everything the viewer did as a take file.
+@export("film_take")
+pub fn film_take(handle: u64) {
+    with_film(handle, ()) { mut f =>
+        let take = std.json.encode(f.session.take())
+        say(mut f, take)
+    }
+}
+
+/// Leaves how much of what the viewer did is in the film: `Standing` as text.
+@export("film_standing")
+pub fn film_standing(handle: u64) {
+    with_film(handle, ()) { mut f =>
+        let held: Vec<str> = []
+        for detour in f.session.detours { held.append_cloned(detour.held) }
+        let standing = std.json.encode(Standing {
+            kept: f.session.kept()
+            held
+            at: [detour.at_ms for detour in f.session.detours]
+        })
+        say(mut f, standing)
+    }
+}
+
+/// Starts the glide from the viewer's pointer back to the film's cursor at `t`.
+@export("film_glide")
+pub fn film_glide(handle: u64, t: f64, x: f32, y: f32, vx: f32, vy: f32) {
+    with_film(handle, ()) { mut f =>
+        let rest = f.session.pose(t).cursor
+        f.glide = .Some(continuum.Glide.new(t, .{ x, y }, .{ x: vx, y: vy }, rest))
+    }
+}
+
+/// The pose `since` seconds into the glide. `at` is the film's time. Answers whether it is over.
+@export("film_glide_pose")
+pub fn film_glide_pose(handle: u64, since: f32, mut out: [f32]) -> bool {
+    with_film(handle, true) { mut f =>
+        let .Some(glide) = f.glide else { return true }
+        let t = glide.clock(since)
+        let away = glide.offset(since)
+        let pose = f.session.pose(t)
+        pose.cursor = .{ x: pose.cursor.x + away.x, y: pose.cursor.y + away.y }
+        write_pose(pose, t, mut out)
+        glide.is_done(since)
+    }
+}

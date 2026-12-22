@@ -1,0 +1,227 @@
+/// The app these films are about: a small issue tracker with the rules a real one has. Its rows
+/// come and go with the search text and with what is archived, so a viewer can break the story.
+namespace continuum.rehearsal
+
+const STORY: str = """
+{"version":1,"width":1440,"height":900,"durationMs":12000,"steps":[
+ {"tMs":1000,"input":"search","value":"Offline","overMs":700},
+ {"tMs":3000,"click":"issue"},
+ {"tMs":5000,"input":"status","value":"Fixed"},
+ {"tMs":7000,"click":"back"}]}
+"""
+
+const TITLES: [str; 3] = ["Offline sync", "Dark mode", "Offline maps"]
+
+fn seed(mut s: continuum.Session) {
+    s.write("view/page", .Some("list"))
+    s.write("view/query", .Some(""))
+    s.write("log/count", .Some("0"))
+    for i in 0..TITLES.len() {
+        s.write("issue/$i/title", .Some(TITLES[i].clone()))
+        s.write("issue/$i/status", .Some("Open"))
+    }
+}
+
+fn now(s: continuum.Session, key: str) -> str { s.ledger.read(key, s.ledger.head()) ?? "" }
+
+fn at(s: continuum.Session, key: str, t: f64) -> str { s.ledger.read(key, s.program.revision_at(t)) ?? "" }
+
+/// Whether an element is on screen.
+fn shows(s: continuum.Session, id: str) -> bool {
+    let page = now(s, "view/page")
+    if id == "search" { return page == "list" }
+    if id == "back" || id == "status" || id == "archive" || id == "title" { return page != "list" }
+    let row = if id == "issue" { "0" } else { id }
+    page == "list" && now(s, "issue/$row/archived") == "" && now(s, "issue/$row/title").contains(now(s, "view/query"))
+}
+
+/// The app's one event handler.
+fn handle(mut s: continuum.Session, id: str, value: Option<str>) {
+    let page = now(s, "view/page")
+    if value is .Some(text) {
+        if id == "search" {
+            s.write("view/query", .Some(text.clone()))
+        } else {
+            s.write("issue/$page/$id", .Some(text.clone()))
+            s.write("log/count", .Some("${now(s, "log/count")}+"))
+        }
+    } else if id == "back" {
+        s.write("view/page", .Some("list"))
+    } else if id == "archive" {
+        s.write("issue/$page/archived", .Some("yes"))
+        s.write("view/page", .Some("list"))
+    } else {
+        s.write("view/page", .Some(if id == "issue" { "0" } else { id.clone() }))
+    }
+}
+
+/// Runs the film through the app until it is ready. Answers whether it got there.
+fn build(mut s: continuum.Session) -> bool {
+    loop {
+        match s.ask() {
+            .Ready => break true
+            .Broken(_) => break false
+            .Beat(index) => {
+                let target = s.program.beats[index].target.clone()
+                if s.needs_anchor(index) {
+                    let spot: Option<continuum.Point> = if shows(s, target) { .Some(.{ x: 10.0, y: 10.0 }) } else { .None }
+                    if !s.locate(spot) { continue }
+                }
+                let value: Option<str> = match s.program.beats[index].act {
+                    .Input(text) => .Some(text.clone())
+                    _ => .None
+                }
+                if !(s.program.beats[index].act is .Focus) { handle(mut s, target, value) }
+                s.done()
+            }
+        }
+    }
+}
+
+fn film(performed: bool, move detours: Vec<continuum.Detour>) -> continuum.Session fails { continuum.Invalid } {
+    let s = continuum.Session.new(continuum.Story.parse(STORY)?, detours, performed)
+    seed(mut s)
+    s
+}
+
+/// A viewer's click or input, if what they aim for is there.
+fn touch(mut s: continuum.Session, t: u64, id: str, value: Option<str>) {
+    if !shows(s, id) { return }
+    let step = if value is .Some(_) {
+        continuum.Step { t_ms: t, input: .Some(id.clone()), value: value.clone() }
+    } else {
+        continuum.Step { t_ms: t, click: .Some(id.clone()) }
+    }
+    s.act(step)
+    handle(mut s, id, value)
+}
+
+test "the story runs in the app and every moment can be read back" {
+    let s = film(false, [])?
+    assert build(mut s)
+    assert at(s, "view/query", 0.0) == ""
+    assert at(s, "view/query", 1700.0) == "Offline"
+    assert at(s, "view/page", 3500.0) == "0"
+    assert at(s, "issue/0/status", 4999.0) == "Open"
+    assert at(s, "issue/0/status", 5000.0) == "Fixed"
+    assert at(s, "view/page", 12000.0) == "list"
+}
+
+test "a viewer's change stays in the film after they rejoin, and what they were looking at doesn't" {
+    let s = film(false, [])?
+    assert build(mut s)
+    s.take_over(3500.0)
+    touch(mut s, 100, "title", .Some("Offline sync, my way"))
+    touch(mut s, 900, "back", .None)
+    s.rejoin()
+    assert build(mut s)
+
+    assert at(s, "issue/0/title", 3499.0) == "Offline sync"
+    assert at(s, "issue/0/title", 3500.0) == "Offline sync, my way"
+    assert at(s, "issue/0/title", 12000.0) == "Offline sync, my way"
+    assert at(s, "view/page", 3500.0) == "0"
+    assert at(s, "issue/0/status", 12000.0) == "Fixed"
+    assert s.kept() == 2
+}
+
+test "a change the story can't run with is held back, and the others stay" {
+    let s = film(false, [])?
+    assert build(mut s)
+    s.take_over(1000.0)
+    touch(mut s, 0, "1", .None)
+    touch(mut s, 1, "title", .Some("Dark theme"))
+    touch(mut s, 2, "back", .None)
+    touch(mut s, 3, "0", .None)
+    touch(mut s, 4, "archive", .None)
+    s.rejoin()
+    assert build(mut s)
+    assert s.detours[0].held == ["issue/0"]
+    assert at(s, "issue/1/title", 12000.0) == "Dark theme"
+    assert at(s, "issue/0/status", 12000.0) == "Fixed"
+    assert s.kept() == 2
+}
+
+test "undo takes back one step, and undoing everything gives the original film" {
+    let s = film(false, [])?
+    assert build(mut s)
+    s.take_over(3500.0)
+    touch(mut s, 0, "title", .Some("A"))
+    touch(mut s, 1, "status", .Some("Blocked"))
+    assert s.undo()
+    assert now(s, "issue/0/status") == "Open" && now(s, "issue/0/title") == "A"
+    assert s.undo()
+    assert !s.undo()
+    s.rejoin()
+    assert build(mut s)
+    assert s.detours.is_empty() && at(s, "issue/0/title", 12000.0) == "Offline sync"
+}
+
+test "a story whose target never appears is broken, and says where" {
+    let s = film(false, [])?
+    s.write("issue/0/archived", .Some("yes"))
+    assert !build(mut s)
+    assert s.ask() is .Broken(8)
+}
+
+/// Everything the app holds now, apart from what it shows.
+fn data(s: continuum.Session, rev: u32) -> Vec<(str, Option<str>)> {
+    let out: Vec<(str, Option<str>)> = []
+    for key in s.ledger.keys {
+        if !key.starts_with(continuum.VIEW_PREFIX) { out.push((key.clone(), s.ledger.read(key, rev))) }
+    }
+    out
+}
+
+/// A viewer who takes over up to three times and does anything the app allows. Fails if the film
+/// stops, or if a change vanishes from it without being reported as held back.
+fn wander(mut s: continuum.Session, mut t: std.Tape) -> bool {
+    for _ in 0..1 + t.pick(3) {
+        let when = t.uint_span(0, 12_000)
+        s.take_over(when.to_f64())
+        for i in 0..t.pick(7) {
+            let id = ["search", "issue", "1", "2", "back", "status", "title", "archive"][t.pick(8)].clone()
+            let types = id == "search" || id == "status" || id == "title"
+            let value: Option<str> = if types { .Some(["", "Offline", "Dark", "x"][t.pick(4)].clone()) } else { .None }
+            touch(mut s, i * 300, id, value)
+        }
+        let left = data(s, s.ledger.head())
+        s.rejoin()
+        if !build(mut s) { return false }
+        let whole = !s.detours.any { d => d.at_ms == when && !d.held.is_empty() }
+        if whole && data(s, s.program.revision_at(when.to_f64())) != left { return false }
+    }
+    true
+}
+
+test "whatever a viewer does, the film goes on and nothing they did is lost" (seed: u64) {
+    verify.property(seed: seed, trials: 400) { mut t =>
+        let original = film(false, [])?
+        let s = film(false, [])?
+        if !build(mut original) || !build(mut s) || !wander(mut s, mut t) { return false }
+
+        // Until the first detour it is the original film.
+        let first = if s.detours.is_empty() { 12_000 } else { s.detours[0].at_ms }
+        let probe = t.uint_span(0, 12_000)
+        let same_before = probe >= first || state_at(s, probe) == state_at(original, probe)
+
+        // The story still tells its ending, unless the viewer changed it afterwards.
+        let later = s.detours.any { d => d.at_ms >= 5000 }
+        let ends = at(s, "view/page", 12_000.0) == "list" && (later || at(s, "issue/0/status", 12_000.0) == "Fixed")
+
+        // A saved take brings back the same film.
+        let again = film(false, s.take().detours.clone())?
+        let restored = build(mut again) && state_at(again, probe) == state_at(s, probe)
+
+        // A movie that performs the detours ends in the same place.
+        let movie = film(true, s.take().detours.clone())?
+        let performed = build(mut movie) && state_at(movie, movie.program.duration_ms) == state_at(s, 12_000)
+
+        same_before && ends && restored && performed
+    }
+}
+
+fn state_at(s: continuum.Session, t: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    s.ledger.write_state(s.program.revision_at(t.to_f64()), mut out)
+    out.to_str() ?? ""
+}

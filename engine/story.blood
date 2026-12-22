@@ -1,0 +1,144 @@
+/// The story file: a guided path through an app, written by hand, recorded in the player, or
+/// inferred from a capture. Unknown keys are ignored, so other tools can add their own.
+namespace continuum
+
+/// One guided action. Set `click` or `input` to the `data-id` of an element.
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Step {
+    pub t_ms: u64
+    @std.Json(omit_empty: true)
+    pub click: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub input: Option<str> = .None
+    /// What `input` leaves in the element.
+    @std.Json(omit_empty: true)
+    pub value: Option<str> = .None
+    /// How long typing `value` takes. 0 sets it at once, as picking from a menu does.
+    pub over_ms: u64 = 0
+}
+
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Caption {
+    pub t_ms: u64
+    pub end_ms: u64
+    pub text: str
+}
+
+/// A path off the story: what someone did while the film held at `at_ms`.
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Detour {
+    pub at_ms: u64
+    /// Times are measured from the moment the film held.
+    pub steps: Vec<Step>
+    /// Shown while a movie performs the detour.
+    pub caption: str = "A viewer takes over"
+    /// Entities whose changes are kept out of the film because a later guided step can't run
+    /// with them. They stay here so nothing is lost.
+    pub held: Vec<str> = []
+}
+
+/// A detour file, as the player saves it.
+@derive(std.Json)
+pub struct Take {
+    pub version: u64
+    pub detours: Vec<Detour>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Story {
+    pub version: u64
+    pub title: str = "Untitled"
+    pub width: u64
+    pub height: u64
+    pub duration_ms: u64
+    /// The app's module and stylesheet, relative to the story file.
+    pub app: str = "app.js"
+    pub style: str = "app.css"
+    /// Colours of the space around the app, of the captions on it, and of the cursor's clicks.
+    pub backdrop: str = "#101114"
+    pub ink: str = "#f4f4f2"
+    pub accent: str = "#5b8cff"
+    pub steps: Vec<Step> = []
+    pub captions: Vec<Caption> = []
+}
+
+/// Why a story can't be played, in words its author can act on.
+@derive(Eq, Show)
+pub struct Invalid { pub reason: str }
+
+const MAX_SIDE: u64 = 8192
+const MAX_DURATION_MS: u64 = 3_600_000
+
+pub fn Story.parse(text: str) -> Story fails { Invalid } {
+    let story = try { std.json.decode<Story>(text)? } catch {
+        bad => fail Invalid { reason: "not a story file: ${bad.format_in(text)}" }
+    }
+    story.check()?
+    story
+}
+
+/// Fails unless the story can be laid out. Whether its targets exist only the app can tell.
+pub fn Story.check(s: Story) fails { Invalid } {
+    if s.version != 1 { fail Invalid { reason: "version ${s.version} is not supported, only 1" } }
+    if s.width == 0 || s.height == 0 || s.width > MAX_SIDE || s.height > MAX_SIDE {
+        fail Invalid { reason: "width and height must be between 1 and $MAX_SIDE" }
+    }
+    if s.duration_ms == 0 || s.duration_ms > MAX_DURATION_MS {
+        fail Invalid { reason: "durationMs must be between 1 and $MAX_DURATION_MS" }
+    }
+    check_steps(s.steps, s.duration_ms)?
+    for i in 0..s.captions.len() {
+        let caption = s.captions[i]
+        if caption.end_ms <= caption.t_ms || caption.end_ms > s.duration_ms {
+            fail Invalid { reason: "caption ${i + 1} must end after it starts and before durationMs" }
+        }
+        if i > 0 && caption.t_ms < s.captions[i - 1].end_ms {
+            fail Invalid { reason: "caption ${i + 1} starts before caption $i ends" }
+        }
+    }
+}
+
+/// Steps run one at a time, in order, and end before the film does.
+pub fn check_steps(steps: [Step], duration_ms: u64) fails { Invalid } {
+    let free_at: u64 = 0
+    for i in 0..steps.len() {
+        let step = steps[i]
+        let n = i + 1
+        if (step.click is .Some(_)) == (step.input is .Some(_)) {
+            fail Invalid { reason: "step $n needs either click or input" }
+        }
+        if (step.input is .Some(_)) != (step.value is .Some(_)) {
+            fail Invalid { reason: "step $n: input and value go together" }
+        }
+        if step.t_ms < free_at {
+            fail Invalid { reason: "step $n at ${step.t_ms} ms starts before step $i is done at $free_at ms" }
+        }
+        if step.over_ms > duration_ms || step.t_ms > duration_ms - step.over_ms {
+            fail Invalid { reason: "step $n runs past the end of the film" }
+        }
+        free_at = step.t_ms + step.over_ms
+    }
+}
+
+/// Reads a take file.
+pub fn Take.parse(text: str) -> Take fails { Invalid } {
+    let take = try { std.json.decode<Take>(text)? } catch {
+        bad => fail Invalid { reason: "not a take file: ${bad.format_in(text)}" }
+    }
+    if take.version != 1 { fail Invalid { reason: "take version ${take.version} is not supported, only 1" } }
+    for detour in take.detours {
+        if detour.at_ms > MAX_DURATION_MS { fail Invalid { reason: "a detour starts at ${detour.at_ms} ms, past the longest film" } }
+        check_steps(detour.steps, MAX_DURATION_MS)?
+    }
+    take
+}
+
+/// The `data-id` a step acts on.
+pub fn Step.target(s: Step) -> str { s.click.clone() ?? (s.input.clone() ?? "") }
+
+/// Whether this step carries on typing where `before` left off.
+pub fn Step.continues(s: Step, before: Step) -> bool { s.input is .Some(_) && s.input == before.input }

@@ -1,0 +1,180 @@
+/// Where everything in the film is at a given moment. A pose is a function of the time alone, so
+/// seeking, playing and exporting draw the same frame.
+namespace continuum
+
+@derive(Copy, Eq, Show)
+pub struct Point { pub x: f32, pub y: f32 }
+
+/// The cursor's trip to a target. It rests at `to` from `arrive` until the next trip starts.
+/// Times are in milliseconds.
+@derive(Copy)
+pub struct Trip {
+    pub start: f32
+    pub arrive: f32
+    /// When the button goes down.
+    pub press: f32
+    pub from: Point
+    pub to: Point
+}
+
+@derive(Copy, Eq, Show)
+pub struct Pose {
+    pub cursor: Point
+    /// 0 when the button is up, 1 when it is down.
+    pub press: f32 = 0.0
+    /// The ring a click leaves, where the cursor last pressed.
+    pub ring_at: Point
+    pub ring_radius: f32 = 0.0
+    pub ring_alpha: f32 = 0.0
+    /// The app's state. While `blend` is below 1 the state at `from_rev` is still fading out.
+    pub rev: u32 = 0
+    pub from_rev: u32 = 0
+    pub blend: f32 = 1.0
+    /// One more than the caption's position in the program, or 0 for none.
+    pub caption: u32 = 0
+    pub caption_alpha: f32 = 0.0
+    /// Whether a detour is being performed.
+    pub detour: bool = false
+}
+
+const TRAVEL: motion.Ease = motion.Ease.Bezier { x1: 0.45, y1: 0.0, x2: 0.12, y2: 1.0 }
+/// The cursor is still for a moment before it clicks.
+const AIM_MS: f32 = 90.0
+const REST_MS: f32 = 90.0
+const PRESS_MS: f32 = 90.0
+const RELEASE_MS: f32 = 170.0
+const RING_MS: f32 = 440.0
+const CUT_MS: f32 = 180.0
+const CAPTION_FADE_MS: f32 = 220.0
+
+/// Longer trips take longer, but less than in proportion.
+priv fn travel_time(from: Point, to: Point) -> f32 {
+    let distance = std.f32.hypot(to.x - from.x, to.y - from.y)
+    std.num.min<f32>(300.0 + distance.sqrt() * 18.0, 900.0)
+}
+
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+priv fn unit(x: f32) -> f32 { std.num.clamp<f32>(x, 0.0, 1.0) }
+
+/// Plans the cursor's trips. `anchors[i]` is where beat `i` presses, for the beats that do.
+pub fn plan_trips(p: Program, anchors: [Option<Point>], start: Point) -> Vec<Trip> {
+    let trips: Vec<Trip> = []
+    let from = start
+    let free_at: f32 = 0.0
+    for i in 0..p.beats.len() {
+        let at = p.beats[i].at.to_f32()
+        if anchors[i] is .Some(to) {
+            let leave = std.num.max<f32>(free_at, at - AIM_MS - travel_time(from, to))
+            let arrive = std.num.max<f32>(leave, at - AIM_MS)
+            trips.push(Trip { start: leave, arrive, press: at, from, to })
+            from = to
+        }
+        free_at = at + REST_MS
+    }
+    trips
+}
+
+/// How many beats have run by `t`, which is also the revision they left.
+pub fn Program.revision_at(p: Program, t: f64) -> u32 {
+    partition(p.beats.len()) { i => p.beats[i].at.to_f64() <= t }.to_u32()
+}
+
+/// A hand moves in a shallow arc, not along a ruler.
+priv fn Trip.point_at(trip: Trip, t: f32) -> Point {
+    if t >= trip.arrive { return trip.to }
+    let u = motion.ease_at(TRAVEL, (t - trip.start) / (trip.arrive - trip.start))
+    let dx = trip.to.x - trip.from.x
+    let dy = trip.to.y - trip.from.y
+    let bow = 0.22 * u * (1.0 - u)
+    Point { x: trip.from.x + dx * u + dy * bow, y: trip.from.y + dy * u - dx * bow }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Program.pose(p: Program, trips: [Trip], start: Point, t: f64) -> Pose {
+    let now = t.to_f32()
+    let pose = Pose { cursor: start, ring_at: start }
+
+    let started = partition(trips.len()) { i => trips[i].start <= now }
+    if started > 0 {
+        let trip = trips[started - 1]
+        pose.cursor = trip.point_at(now)
+        let down = if now < trip.press { 1.0 - (trip.press - now) / PRESS_MS } else { 1.0 - (now - trip.press) / RELEASE_MS }
+        pose.press = motion.ease_at(.Smoothstep, unit(down))
+    }
+    let pressed = partition(trips.len()) { i => trips[i].press <= now }
+    if pressed > 0 {
+        let trip = trips[pressed - 1]
+        let u = (now - trip.press) / RING_MS
+        pose.ring_at = trip.to
+        if u < 1.0 {
+            pose.ring_radius = mix(8.0, 34.0, motion.ease_at(.CubicOut, u))
+            pose.ring_alpha = 0.42 * (1.0 - u) * (1.0 - u)
+        }
+    }
+
+    pose.rev = p.revision_at(t)
+    pose.from_rev = pose.rev
+    if pose.rev > 0 {
+        let beat = p.beats[pose.rev.to_u64() - 1]
+        let since = (t - beat.at.to_f64()).to_f32()
+        if since < CUT_MS && beat.act is .Click | .Return {
+            let first = pose.rev.to_u64() - 1
+            while first > 0 && p.beats[first - 1].at == beat.at { first -= 1 }
+            pose.from_rev = first.to_u32()
+            pose.blend = motion.ease_at(.Smoothstep, since / CUT_MS)
+        }
+    }
+
+    for i in 0..p.captions.len() {
+        let from = p.captions[i].t_ms.to_f32()
+        let to = p.captions[i].end_ms.to_f32()
+        if now < from || now >= to { continue }
+        pose.caption = (i + 1).to_u32()
+        let edge = std.num.min<f32>(now - from, to - now)
+        pose.caption_alpha = motion.ease_at(.Smoothstep, unit(edge / CAPTION_FADE_MS))
+    }
+    for span in p.spans {
+        if t >= span.start.to_f64() && t < span.end.to_f64() { pose.detour = true }
+    }
+    pose
+}
+
+/// Handing the film back: the clock is still while the cursor glides from the viewer's hand to
+/// where the story left it, then eases up to full speed.
+pub struct Glide {
+    pub at: f64
+    priv x: motion.Segment
+    priv y: motion.Segment
+    /// When the clock starts again, in seconds.
+    priv resume_at: f32
+}
+
+const GLIDE: motion.Spring = motion.Spring { duration: 0.55, bounce: 0.0 }
+const RAMP_S: f32 = 0.5
+
+/// `hand` and `velocity` (pixels a second) are the viewer's pointer as they let go. `rest` is the
+/// film's cursor at `at` milliseconds.
+pub fn Glide.new(at: f64, hand: Point, velocity: Point, rest: Point) -> Glide {
+    let x = motion.segment(GLIDE, hand.x - rest.x, velocity.x, 0.0)
+    let y = motion.segment(GLIDE, hand.y - rest.y, velocity.y, 0.0)
+    let settle = std.num.max<f32>(motion.settle_after(x, 4.0), motion.settle_after(y, 4.0))
+    Glide { at, x, y, resume_at: settle }
+}
+
+/// How far the cursor still is from the film's own, `t` seconds in.
+pub fn Glide.offset(g: Glide, t: f32) -> Point {
+    Point { x: motion.pose(g.x, t).x, y: motion.pose(g.y, t).x }
+}
+
+/// The film's time, in milliseconds, `t` seconds in.
+pub fn Glide.clock(g: Glide, t: f32) -> f64 {
+    let into = t - g.resume_at
+    if !(into > 0.0) { return g.at }
+    let u = unit(into / RAMP_S)
+    let ramped = RAMP_S * (u * u * u - u * u * u * u / 2.0)
+    g.at + ((ramped + std.num.max<f32>(into - RAMP_S, 0.0)) * 1000.0).to_f64()
+}
+
+/// Whether the film plays on its own again: at full speed, with its own cursor.
+pub fn Glide.is_done(g: Glide, t: f32) -> bool { t >= g.resume_at + RAMP_S }
