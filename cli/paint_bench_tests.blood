@@ -1,0 +1,72 @@
+/// `blood bench`: what a frame costs once its pictures exist.
+namespace continuum.cli
+
+priv fn gradient(w: u64, h: u64, seed: u64) -> Picture {
+    let rgba: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for i in 0..w * h {
+        rgba.push(((i * 7 + seed) % 256).to_u8())
+        rgba.push(((i / w + seed) % 256).to_u8())
+        rgba.push(((i % w) % 256).to_u8())
+        rgba.push(255)
+    }
+    Picture { w, h, rgba }
+}
+
+pub fn bench_convert_1080p(mut b: std.perf.Bencher) -> u64 {
+    let picture = gradient(1920, 1080, 3)
+    let sheet = Sheet.new(1920, 1080)
+    while b.step() { sheet.draw(picture, .{ x: 0, y: 0, w: 1920, h: 1080 }) }
+    sheet.y[1000].to_u64()
+}
+
+pub fn bench_mix_1080p(mut b: std.perf.Bencher) -> u64 {
+    let from = Sheet.new(1920, 1080)
+    let to = Sheet.new(1920, 1080)
+    to.draw(gradient(1920, 1080, 3), .{ x: 0, y: 0, w: 1920, h: 1080 })
+    let out = Sheet.new(1920, 1080)
+    while b.step() { out.mix(from, to, 0.4) }
+    out.y[1000].to_u64()
+}
+
+pub fn bench_show_1080p(mut b: std.perf.Bencher) -> u64 {
+    let to = Sheet.new(1920, 1080)
+    let out = Sheet.new(1920, 1080)
+    while b.step() { out.show(to) }
+    out.y[1000].to_u64()
+}
+
+pub fn bench_fade_caption(mut b: std.perf.Bencher) -> u64 {
+    let over = Sheet.new(1920, 1080)
+    let out = Sheet.new(1920, 1080)
+    while b.step() { out.fade_rows(over, 944, 0.4) }
+    out.y[1000].to_u64()
+}
+
+pub fn bench_cursor(mut b: std.perf.Bencher) -> u64 {
+    let picture = gradient(1920, 1080, 3)
+    let sprite = gradient(160, 192, 9)
+    let patch = Picture { w: 0, h: 0, rgba: [] }
+    let at = Block { x: 600, y: 400, w: 44, h: 52 }
+    while b.step() {
+        patch.copy_block(picture, at)
+        patch.stamp(at, sprite, 600.4, 400.7, 4.0)
+    }
+    patch.rgba[1000].to_u64()
+}
+
+pub fn bench_timeline_band(mut b: std.perf.Bencher) -> u64 {
+    let picture = gradient(1920, 1080, 3)
+    let over = gradient(1920, 1080, 8)
+    let patch = Picture { w: 0, h: 0, rgba: [] }
+    let out = Sheet.new(1920, 1080)
+    let at = track_block(1920, 1080, 1.0)
+    let movie = continuum.Program { duration_ms: 18_000, spans: [continuum.Span { start: 5000, end: 12_000 }] }
+    let ink = Rgb { r: 238, g: 245, b: 236 }
+    while b.step() {
+        patch.copy_block(picture, at)
+        patch.fade_block(over, at, 944, 0.4)
+        patch.track(at, 1920, 1080, 1.0, movie, 11_000, 9000.0, ink, .{ r: 255, g: 122, b: 69 })
+        out.draw(patch, at)
+    }
+    out.y[1000].to_u64()
+}

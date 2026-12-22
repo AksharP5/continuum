@@ -1,0 +1,262 @@
+/// Pixels: what the command does to pictures of the app to make frames of them. Pictures are RGBA,
+/// frames are 4:2:0 video in BT.709.
+namespace continuum.cli
+
+pub struct Picture {
+    pub w: u64
+    pub h: u64
+    pub rgba: Vec<u8>
+}
+
+/// A video frame: a plane of brightness, and two of colour at half the size.
+pub struct Sheet {
+    pub w: u64
+    pub h: u64
+    pub y: Vec<u8>
+    pub u: Vec<u8>
+    pub v: Vec<u8>
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Rgb { pub r: u8, pub g: u8, pub b: u8 }
+
+/// A place in a frame, in pixels.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub x: f32, pub y: f32 }
+
+/// A block of pixels. Frames share colour between pixels in twos, so its edges are even.
+@derive(Copy, Eq, Show)
+pub struct Block { pub x: u64, pub y: u64, pub w: u64, pub h: u64 }
+
+/// The smallest block that covers `x0..x1` by `y0..y1` and stays on a `w` by `h` frame.
+pub fn Block.around(x0: f32, y0: f32, x1: f32, y1: f32, w: u64, h: u64) -> Block {
+    let x = low_edge(x0, w)
+    let y = low_edge(y0, h)
+    Block { x, y, w: std.num.max(high_edge(x1, w), x) - x, h: std.num.max(high_edge(y1, h), y) - y }
+}
+
+priv fn low_edge(at: f32, end: u64) -> u64 {
+    if at <= 0.0 { return 0 }
+    std.num.min(at.to_u64(), end) / 2 * 2
+}
+
+priv fn high_edge(at: f32, end: u64) -> u64 {
+    if at <= 0.0 { return 0 }
+    std.num.min((at.to_u64() + 2) / 2 * 2, end)
+}
+
+pub fn Block.is_empty(b: Block) -> bool { b.w == 0 || b.h == 0 }
+
+pub fn Block.join(a: Block, b: Block) -> Block {
+    if a.is_empty() { return b }
+    if b.is_empty() { return a }
+    let x = std.num.min(a.x, b.x)
+    let y = std.num.min(a.y, b.y)
+    Block { x, y, w: std.num.max(a.x + a.w, b.x + b.w) - x, h: std.num.max(a.y + a.h, b.y + b.h) - y }
+}
+
+pub fn Sheet.new(w: u64, h: u64) -> Sheet {
+    Sheet { w, h, y: Vec.filled(w * h, 0u8), u: Vec.filled(w * h / 4, 0u8), v: Vec.filled(w * h / 4, 0u8) }
+}
+
+/// Decodes a base64 PNG.
+pub fn develop(base64: str) -> Picture fails { Fault } {
+    try {
+        let png = std.enc.base64_decode_vec(base64, .Standard)?
+        let image.Image { w, h, pixels } = image.png_decode(png, image.Caps { max_pixels: 1 << 28 }, .Libpng)?
+        Picture { w: w.to_u64(), h: h.to_u64(), rgba: move pixels }
+    } catch { _ => fail Fault { msg: "Chromium sent a picture that can't be read" } }
+}
+
+/// Lays `top` over `into` with its corner at `x`, `y`.
+pub fn Picture.paste(mut into: Picture, top: Picture, x: u64, y: u64) {
+    for row in 0..top.h {
+        let to = ((y + row) * into.w + x) * 4
+        let from = row * top.w * 4
+        into.rgba.copy_from_slice(to, top.rgba, from, top.w * 4)
+    }
+}
+
+/// A share from 0 to 1 in parts of 256, which fades in whole numbers.
+priv fn part(alpha: f32) -> u32 { (std.num.clamp<f32>(alpha, 0.0, 1.0) * 256.0 + 0.5).to_u32() }
+
+priv fn between(a: u8, b: u8, part: u32) -> u8 { ((a.to_u32() * (256 - part) + b.to_u32() * part + 128) >> 8).to_u8() }
+
+/// Makes every value of `out` the one between those of `a` and `b`.
+priv fn mix_plane(mut out: Vec<u8>, a: [u8], b: [u8], alpha: f32) requires a.len() == out.len() && b.len() == out.len() {
+    let share = part(alpha)
+    for i in 0..out.len() { out[i] = between(a[i], b[i], share) }
+}
+
+/// Draws `a` fading to `b`.
+pub fn Sheet.mix(mut s: Sheet, a: Sheet, b: Sheet, alpha: f32) {
+    mix_plane(mut s.y, a.y, b.y, alpha)
+    mix_plane(mut s.u, a.u, b.u, alpha)
+    mix_plane(mut s.v, a.v, b.v, alpha)
+}
+
+pub fn Sheet.show(mut s: Sheet, from: Sheet) {
+    s.y.copy_from_slice(0, from.y, 0, from.y.len())
+    s.u.copy_from_slice(0, from.u, 0, from.u.len())
+    s.v.copy_from_slice(0, from.v, 0, from.v.len())
+}
+
+priv fn fade_plane(mut out: Vec<u8>, over: [u8], from: u64, alpha: f32) requires over.len() == out.len() {
+    let share = part(alpha)
+    for i in from..out.len() { out[i] = between(out[i], over[i], share) }
+}
+
+/// Fades everything from row `y` down towards `over`.
+pub fn Sheet.fade_rows(mut s: Sheet, over: Sheet, y: u64, alpha: f32) {
+    fade_plane(mut s.y, over.y, y * s.w, alpha)
+    fade_plane(mut s.u, over.u, y / 2 * (s.w / 2), alpha)
+    fade_plane(mut s.v, over.v, y / 2 * (s.w / 2), alpha)
+}
+
+/// Draws the pixels of `p`, whose corner goes to `at`.
+pub fn Sheet.draw(mut s: Sheet, p: Picture, at: Block) requires p.w % 2 == 0 && p.h % 2 == 0 && at.x + p.w <= s.w && at.y + p.h <= s.h {
+    for row in 0..p.h {
+        let start = (at.y + row) * s.w + at.x
+        write_luma(mut s.y, start, p.rgba[row * p.w * 4..(row + 1) * p.w * 4])
+    }
+    for pair in 0..p.h / 2 {
+        let start = (at.y / 2 + pair) * (s.w / 2) + at.x / 2
+        let above = p.rgba[pair * 2 * p.w * 4..(pair * 2 + 1) * p.w * 4]
+        let below = p.rgba[(pair * 2 + 1) * p.w * 4..(pair * 2 + 2) * p.w * 4]
+        write_colour(mut s.u, start, above, below, -6596, -22188, 28784)
+        write_colour(mut s.v, start, above, below, 28784, -26145, -2639)
+    }
+}
+
+/// The brightness of a row of pixels.
+priv fn write_luma(mut out: Vec<u8>, start: u64, line: [u8]) {
+    for x in 0..line.len() / 4 {
+        let sum = 11966 * line[x * 4].to_u32() + 40254 * line[x * 4 + 1].to_u32() + 4064 * line[x * 4 + 2].to_u32()
+        out[start + x] = ((sum + 1081344) >> 16).to_u8()
+    }
+}
+
+/// One part of the colour of two rows, for every square of four pixels.
+priv fn write_colour(mut out: Vec<u8>, start: u64, above: [u8], below: [u8], r: i32, g: i32, b: i32) requires above.len() == below.len() {
+    for x in 0..above.len() / 8 {
+        let i = x * 8
+        let red = above[i].to_i32() + above[i + 4].to_i32() + below[i].to_i32() + below[i + 4].to_i32()
+        let green = above[i + 1].to_i32() + above[i + 5].to_i32() + below[i + 1].to_i32() + below[i + 5].to_i32()
+        let blue = above[i + 2].to_i32() + above[i + 6].to_i32() + below[i + 2].to_i32() + below[i + 6].to_i32()
+        out[start + x] = ((r * red + g * green + b * blue + 33685504) >> 18).to_u8()
+    }
+}
+
+/// Fills the block `at` of `into` from the same place in a full frame.
+pub fn Picture.copy_block(mut into: Picture, from: Picture, at: Block) {
+    into.w = at.w
+    into.h = at.h
+    into.rgba.clear()
+    for row in 0..at.h {
+        let start = ((at.y + row) * from.w + at.x) * 4
+        into.rgba.push_bytes(from.rgba[start..start + at.w * 4])
+    }
+}
+
+/// Fades `p`, which shows the block `at`, towards the same place in `over`, from row `y` of the
+/// frame down.
+pub fn Picture.fade_block(mut p: Picture, over: Picture, at: Block, y: u64, alpha: f32) {
+    for row in 0..p.h {
+        if at.y + row < y { continue }
+        let from = ((at.y + row) * over.w + at.x) * 4
+        fade_run(mut p.rgba, row * p.w * 4, over.rgba[from..from + p.w * 4], alpha)
+    }
+}
+
+priv fn fade_run(mut out: Vec<u8>, start: u64, over: [u8], alpha: f32) {
+    let share = part(alpha)
+    for i in 0..over.len() { out[start + i] = between(out[start + i], over[i], share) }
+}
+
+priv fn blend(under: u8, over: f32, alpha: f32) -> u8 {
+    let v = under.to_f32() * (1.0 - alpha) + over * alpha
+    std.num.clamp<f32>(v + 0.5, 0.0, 255.0).to_u8()
+}
+
+/// Draws a round-ended line through `points`, which are places in the frame.
+pub fn Picture.stroke(mut p: Picture, at: Block, points: [Spot], width: f32, colour: Rgb, alpha: f32) requires !points.is_empty() {
+    let low = points[0]
+    let high = points[0]
+    for point in points {
+        low = Spot { x: std.num.min<f32>(low.x, point.x), y: std.num.min<f32>(low.y, point.y) }
+        high = Spot { x: std.num.max<f32>(high.x, point.x), y: std.num.max<f32>(high.y, point.y) }
+    }
+    let reach = width / 2.0 + 1.0
+    let near = Block.around(low.x - reach, low.y - reach, high.x + reach, high.y + reach, at.x + p.w, at.y + p.h)
+    for y in std.num.max(near.y, at.y)..near.y + near.h {
+        for x in std.num.max(near.x, at.x)..near.x + near.w {
+            let here = Spot { x: x.to_f32() + 0.5, y: y.to_f32() + 0.5 }
+            let last = points.len() - 1
+            let nearest = here.distance(points[0], points[std.num.min(1, last)])
+            for i in 1..last { nearest = std.num.min<f32>(nearest, here.distance(points[i], points[i + 1])) }
+            p.tint(at, x, y, colour, std.num.clamp<f32>(width / 2.0 + 0.5 - nearest, 0.0, 1.0) * alpha)
+        }
+    }
+}
+
+priv fn Picture.tint(mut p: Picture, at: Block, x: u64, y: u64, colour: Rgb, cover: f32) {
+    if cover <= 0.0 { return }
+    let i = ((y - at.y) * p.w + x - at.x) * 4
+    p.rgba[i] = blend(p.rgba[i], colour.r.to_f32(), cover)
+    p.rgba[i + 1] = blend(p.rgba[i + 1], colour.g.to_f32(), cover)
+    p.rgba[i + 2] = blend(p.rgba[i + 2], colour.b.to_f32(), cover)
+}
+
+/// How far `p` is from the straight line between `a` and `b`.
+priv fn Spot.distance(p: Spot, a: Spot, b: Spot) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let long = dx * dx + dy * dy
+    let u = if long == 0.0 { 0.0 } else { std.num.clamp<f32>(((p.x - a.x) * dx + (p.y - a.y) * dy) / long, 0.0, 1.0) }
+    let ox = p.x - a.x - dx * u
+    let oy = p.y - a.y - dy * u
+    (ox * ox + oy * oy).sqrt()
+}
+
+/// Draws `sprite` shrunk so that `ratio` of its pixels fit in one, with its own corner at `x`, `y`
+/// of the frame. Every pixel is the average of all it covers, so the sprite glides between pixels.
+pub fn Picture.stamp(mut p: Picture, at: Block, sprite: Picture, x: f32, y: f32, ratio: f32) {
+    let area = ratio * ratio
+    for row in 0..p.h {
+        let top = ((at.y + row).to_f32() - y) * ratio
+        let (y0, y1) = span(top, ratio, sprite.h)
+        if y0 >= y1 { continue }
+        for column in 0..p.w {
+            let left = ((at.x + column).to_f32() - x) * ratio
+            let (x0, x1) = span(left, ratio, sprite.w)
+            if x0 >= x1 { continue }
+            let sum: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+            for sy in y0..y1 {
+                let tall = overlap(sy, top, ratio)
+                for sx in x0..x1 {
+                    let k = (sy * sprite.w + sx) * 4
+                    let alpha = sprite.rgba[k + 3].to_f32() * tall * overlap(sx, left, ratio)
+                    if alpha == 0.0 { continue }
+                    for c in 0..3u64 { sum[c] += sprite.rgba[k + c].to_f32() * alpha }
+                    sum[3] += alpha
+                }
+            }
+            if sum[3] == 0.0 { continue }
+            let i = (row * p.w + column) * 4
+            for c in 0..3u64 { p.rgba[i + c] = blend(p.rgba[i + c], sum[c] / sum[3], sum[3] / (255.0 * area)) }
+        }
+    }
+}
+
+/// The sprite pixels that `from` to `from + length` touches.
+priv fn span(from: f32, length: f32, end: u64) -> (u64, u64) {
+    if from + length <= 0.0 { return (0, 0) }
+    let first = if from <= 0.0 { 0 } else { from.to_u64() }
+    (std.num.min(first, end), std.num.min((from + length).ceil().to_u64(), end))
+}
+
+/// How much of pixel `i` lies between `from` and `from + length`.
+priv fn overlap(i: u64, from: f32, length: f32) -> f32 {
+    let a = i.to_f32()
+    std.num.max<f32>(std.num.min<f32>(a + 1.0, from + length) - std.num.max<f32>(a, from), 0.0)
+}

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "title": "Three things for today",
+  "width": 960,
+  "height": 600,
+  "durationMs": 9000,
+  "backdrop": "#1d2433",
+  "ink": "#f3f1ea",
+  "accent": "#3d6df2",
+  "steps": [
+    { "tMs": 1200, "input": "draft", "value": "Water the plants", "overMs": 1300 },
+    { "tMs": 3300, "click": "add" },
+    { "tMs": 5000, "click": "item/2" }
+  ],
+  "captions": [
+    { "tMs": 400, "endMs": 3000, "text": "Write it down." },
+    { "tMs": 3500, "endMs": 4800, "text": "It stays." },
+    { "tMs": 5200, "endMs": 8600, "text": "Done feels good." }
+  ]
+}

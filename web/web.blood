@@ -283,6 +283,15 @@ pub fn film_take(handle: u64) {
     }
 }
 
+/// Leaves what the viewer has done since taking over as a story file that lasts `duration` ms.
+@export("film_recorded")
+pub fn film_recorded(handle: u64, duration: f64) {
+    with_film(handle, ()) { mut f =>
+        let story = std.json.encode(f.session.recorded(duration.to_u64()))
+        say(mut f, story)
+    }
+}
+
 /// Leaves what became of the viewer's changes: `Standing` as text.
 @export("film_standing")
 pub fn film_standing(handle: u64) {

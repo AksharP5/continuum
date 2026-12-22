@@ -7,11 +7,11 @@ import { join } from "node:path";
 
 const CHROMIUM = process.env.CONTINUUM_CHROMIUM ?? "chromium";
 
-export async function launch({ width = 1280, height = 800, reducedMotion = false } = {}) {
+export async function launch() {
   const profile = mkdtempSync(join(tmpdir(), "continuum-test-"));
   const child = spawn(CHROMIUM, [
     "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--mute-audio",
-    "--force-color-profile=srgb", `--window-size=${width},${height}`, "about:blank",
+    "--hide-scrollbars", "--force-color-profile=srgb", "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
   const endpoint = await new Promise((resolve, reject) => {
     let log = "";
@@ -41,7 +41,8 @@ export async function launch({ width = 1280, height = 800, reducedMotion = false
     socket.send(JSON.stringify({ id: next, method, params, sessionId }));
   });
 
-  async function open(url) {
+  /** Opens a page and waits for its film. */
+  async function open(url, { width = 1280, height = 800, reducedMotion = false } = {}) {
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const page = new Page((method, params) => send(method, params, sessionId));
@@ -55,7 +56,7 @@ export async function launch({ width = 1280, height = 800, reducedMotion = false
     await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reducedMotion ? "reduce" : "no-preference" }] });
     await page.send("Page.navigate", { url });
-    await page.until("document.querySelector('continuum-film')?.dataset.mode || document.querySelector('continuum-film')?.dataset.failed");
+    await page.ready();
     return page;
   }
 
@@ -76,6 +77,20 @@ class Page {
   mouse = { x: 0, y: 0 };
 
   constructor(send) { this.send = send; }
+
+  /** Waits until the film can play, or fails with its reason. */
+  async ready() {
+    await this.until("!!window.continuumReady");
+    return this.eval("continuumReady.then(() => {})");
+  }
+
+  async reload() {
+    await this.send("Page.reload");
+    await sleep(50);
+    await this.ready();
+  }
+
+  close() { return this.send("Page.close"); }
 
   async eval(expression) {
     const { result, exceptionDetails } = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
@@ -127,6 +142,12 @@ class Page {
   }
 
   async type(text) { for (const letter of text) await this.press(letter); }
+
+  /** Picks an option the way the keyboard does. */
+  async choose(target, value) {
+    await this.eval(`document.querySelector('continuum-film [slot="app"] [data-id="${target}"]').focus()`);
+    for (const letter of value) await this.press(letter);
+  }
 
   async shot() { return Buffer.from((await this.send("Page.captureScreenshot", { format: "png" })).data, "base64"); }
 }

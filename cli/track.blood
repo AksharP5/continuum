@@ -1,0 +1,64 @@
+/// The timeline under a movie that performs detours: the story's line, and a branch that leaves it
+/// where someone took over and comes back where they let go. It is the one in the player.
+namespace continuum.cli
+
+const MARGIN: f32 = 64.0
+const FROM_BOTTOM: f32 = 22.0
+const BRANCH: f32 = 44.0
+const RISE: f32 = 18.0
+const BAND: f32 = 34.0
+const CURVE_POINTS: u64 = 12
+
+/// A detour's branch, as points from where it leaves the line to where it returns.
+priv fn branch_at(x: f32, y: f32, scale: f32) -> Vec<Spot> {
+    let top = y - RISE * scale
+    let points: Vec<Spot> = []
+    for (from, a, b, to) in [
+        (Spot { x: 0.0, y }, Spot { x: 9.0, y }, Spot { x: 7.0, y: top }, Spot { x: 16.0, y: top })
+        (Spot { x: BRANCH - 16.0, y: top }, Spot { x: BRANCH - 7.0, y: top }, Spot { x: BRANCH - 9.0, y }, Spot { x: BRANCH, y })
+    ] {
+        for i in 0..=CURVE_POINTS {
+            let u = i.to_f32() / CURVE_POINTS.to_f32()
+            let v = 1.0 - u
+            let along = from.x * v * v * v + 3.0 * a.x * u * v * v + 3.0 * b.x * u * u * v + to.x * u * u * u
+            let height = from.y * v * v * v + 3.0 * a.y * u * v * v + 3.0 * b.y * u * u * v + to.y * u * u * u
+            points.push(Spot { x: x + along * scale, y: height })
+        }
+    }
+    points
+}
+
+/// The rows the timeline is drawn in.
+pub fn track_block(w: u64, h: u64, scale: f32) -> Block {
+    Block.around(0.0, h.to_f32() - BAND * scale - FROM_BOTTOM * scale + 12.0 * scale, w.to_f32(), h.to_f32() - 8.0 * scale, w, h)
+}
+
+/// Draws the timeline at `t` on `p`, which shows the block `at` of a frame `w` by `h`.
+pub fn Picture.track(mut p: Picture, at: Block, w: u64, h: u64, scale: f32, movie: continuum.Program, story_ms: u64, t: f64, ink: Rgb, viewer: Rgb) {
+    let y = h.to_f32() - FROM_BOTTOM * scale
+    let left = MARGIN * scale
+    let length = w.to_f32() - 2.0 * left
+    let place = Spot { x: left, y }
+    let moment = movie.moment(t)
+    let head = Spot { x: left + length * (moment.story_ms / story_ms.to_f64()).to_f32(), y }
+    p.stroke(at, [place, .{ x: left + length, y }], 3.0 * scale, ink, 0.28)
+    p.stroke(at, [place, head], 3.0 * scale, ink, 1.0)
+
+    let colour = ink
+    for i in 0..moment.detours {
+        let leaves = movie.moment(movie.spans[i].start.to_f64()).story_ms / story_ms.to_f64()
+        let branch = branch_at(left + length * leaves.to_f32(), y, scale)
+        if i + 1 == moment.detours && moment.through < 1.0 {
+            let reached = (moment.through * (branch.len() - 1).to_f32()).to_u64()
+            let between = moment.through * (branch.len() - 1).to_f32() - reached.to_f32()
+            let from = branch[reached]
+            let to = branch[reached + 1]
+            head = Spot { x: from.x + (to.x - from.x) * between, y: from.y + (to.y - from.y) * between }
+            branch.truncate(reached + 1)
+            branch.push(head)
+            colour = viewer
+        }
+        p.stroke(at, branch, 3.0 * scale, viewer, 1.0)
+    }
+    p.stroke(at, [head], 14.0 * scale, colour, 1.0)
+}

@@ -1,0 +1,13 @@
+main { box-sizing: border-box; height: 100%; padding: 56px 72px; background: #faf9f6; color: #1a1d24; font: 22px/1.4 system-ui, sans-serif; }
+h1 { margin: 0 0 28px; font-size: 44px; letter-spacing: -0.02em; }
+form { display: flex; gap: 12px; margin-bottom: 20px; }
+main :is(input, button) { font: inherit; color: inherit; border-radius: 10px; }
+main input { flex: 1; height: 54px; box-sizing: border-box; padding: 0 16px; border: 1px solid #cdd1da; background: #fff; }
+form button { padding: 0 24px; border: 0; background: #3d6df2; color: #fff; font-weight: 600; cursor: pointer; }
+main :is(input, button):focus-visible, main input[data-focus] { outline: 3px solid #3d6df2; outline-offset: 2px; }
+ul { margin: 0; padding: 0; list-style: none; }
+li { border-bottom: 1px solid #e4e4de; }
+li button { width: 100%; padding: 15px 4px; border: 0; background: none; text-align: left; cursor: pointer; }
+li button::before { content: ""; display: inline-block; width: 20px; height: 20px; box-sizing: border-box; margin-right: 16px; border: 2px solid #8b93a5; border-radius: 6px; vertical-align: -3px; }
+li button[aria-pressed="true"] { color: #7b8190; text-decoration: line-through; }
+li button[aria-pressed="true"]::before { border-color: #3d6df2; background: #3d6df2; }

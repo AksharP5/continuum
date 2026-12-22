@@ -257,32 +257,36 @@
   const PLAY = "M7 4.5v15l12-7.5z";
   const PAUSE = "M6.5 5h4v14h-4zM13.5 5h4v14h-4z";
 
-  /** A film frame: the app with room around it for captions, 16 by 9 for a 16 by 10 app. */
+  /** A film frame: the app with room around it for captions, 16 by 9 for a 16 by 10 app. Its sides
+      and the caption's edge are multiples of 4, so they are still even in a movie at half size. */
   function frameOf({ width, height }) {
-    const even = (n) => 2 * Math.round(n / 2);
-    const filmHeight = even(height * 1.2);
-    const filmWidth = Math.max(even((filmHeight * 16) / 9), even(width * 1.08));
-    return { width: filmWidth, height: filmHeight, x: Math.round((filmWidth - width) / 2), y: Math.round(height * 0.05) };
+    const round = (n) => 4 * Math.round(n / 4);
+    const filmHeight = round(height * 1.2);
+    const filmWidth = Math.max(round((filmHeight * 16) / 9), round(width * 1.08));
+    return { width: filmWidth, height: filmHeight, x: Math.round((filmWidth - width) / 2), y: round(height * 1.05) - height };
+  }
+
+  /** Colours, sizes and captions: what the story fixes for as long as the page is open. */
+  function dress(about, frame) {
+    for (const name of ["backdrop", "ink", "accent"]) host.style.setProperty(`--${name}`, about[name]);
+    document.documentElement.style.background = about.backdrop;
+    Object.assign(ui.film.style, { width: `${frame.width}px`, height: `${frame.height}px` });
+    Object.assign(ui.window.style, { left: `${frame.x}px`, top: `${frame.y}px`, width: `${about.width}px`, height: `${about.height}px` });
+    ui.caption.style.height = `${frame.height - frame.y - about.height}px`;
   }
 
   class Player {
-    constructor(film, story) {
+    constructor(film) {
       this.film = film;
       this.about = JSON.parse(film.text("film_about"));
       this.frame = frameOf(this.about);
       this.storageKey = `continuum:${project.id}`;
       this.mode = "paused";
       this.t = 0;
-      this.story = story;
       this.calm = matchMedia("(prefers-reduced-motion: reduce)");
       this.pointer = [];
 
-      const { frame, about } = this;
-      for (const name of ["backdrop", "ink", "accent"]) host.style.setProperty(`--${name}`, about[name]);
-      document.documentElement.style.background = about.backdrop;
-      Object.assign(ui.film.style, { width: `${frame.width}px`, height: `${frame.height}px` });
-      Object.assign(ui.window.style, { left: `${frame.x}px`, top: `${frame.y}px`, width: `${about.width}px`, height: `${about.height}px` });
-      ui.caption.style.height = `${frame.height - frame.y - about.height}px`;
+      dress(this.about, this.frame);
     }
 
     // ── Drawing ────────────────────────────────────────────────────────────────────────────
@@ -349,18 +353,28 @@
     drawControls() {
       const { mode, standing } = this;
       const live = mode === "live";
+      const recording = project.mode === "record" && live;
       host.dataset.mode = mode;
       ui.playIcon.setAttribute("d", mode === "playing" || mode === "gliding" ? PAUSE : PLAY);
       ui.play.setAttribute("aria-label", mode === "playing" || mode === "gliding" ? "Pause" : live ? "Rejoin and play" : "Play");
-      ui.take.textContent = live ? "Rejoin the film" : "Take over";
+      ui.take.textContent = recording ? "Finish" : live ? "Rejoin the film" : "Take over";
+      ui.play.disabled = recording;
       const held = standing.held.length;
-      ui.note.textContent = live ? (standing.kept ? "You're driving. The film will keep your changes." : "You're driving. Try anything.")
+      ui.note.textContent = recording ? "Recording. Use the app, then finish."
+        : live ? (standing.kept ? "You're driving. The film will keep your changes." : "You're driving. Try anything.")
         : held ? `Your changes are in the film, except ${held === 1 ? "one" : held} it can't run with` : standing.kept ? "Your changes are in the film" : "";
+      if (this.dropped && !live && !standing.at.length) {
+        ui.note.replaceChildren("Your changes are gone. ", Object.assign(document.createElement("button"), {
+          textContent: "Bring them back",
+          onclick: () => this.restore(this.dropped),
+        }));
+      }
       ui.note.title = standing.held.length ? `Set aside: ${standing.held.join(", ")}` : "";
       const touched = standing.at.length > 0 || standing.steps > 0;
       ui.undo.hidden = !standing.steps;
-      ui.save.hidden = !touched;
-      ui.reset.hidden = !touched;
+      ui.save.hidden = recording || !(touched || this.recorded);
+      ui.save.textContent = this.recorded ? "Save story" : "Save take";
+      ui.reset.hidden = recording || !touched;
       this.drawLine();
     }
 
@@ -421,6 +435,7 @@
       const { film } = this;
       film.pass([id, value], (...args) => film.wasm.film_act(film.id, performance.now() - this.since, type === "input", ...args));
       film.handle({ type, id, value });
+      this.dropped = null;
       film.draw(appRoot, film.head);
       this.refresh();
       this.save();
@@ -459,11 +474,10 @@
       const hand = this.hand();
       film.wasm.film_glide(film.id, this.t, hand.x, hand.y, hand.vx, hand.vy);
       this.setMode("gliding");
-      let start;
+      const start = performance.now();
       const tick = (now) => {
         if (this.mode !== "gliding") return;
-        start ??= now;
-        const since = (now - start) / 1000;
+        const since = Math.max(now - start, 0) / 1000;
         const over = film.wasm.film_glide_pose(film.id, since, film.poseAt, 14);
         const at = new Float32Array(film.wasm.memory.buffer, film.poseAt, 14)[13];
         this.t = Math.min(at, this.about.durationMs);
@@ -477,10 +491,28 @@
         if (over) this.play();
         else requestAnimationFrame(tick);
       };
-      requestAnimationFrame(tick);
+      tick(start);
     }
 
-    /** Drops every change, after which the film is the original. `Undo` in the note brings them back. */
+    /** Starts a recording: the app is the viewer's from the first moment. */
+    record() {
+      this.takeOver();
+      this.say("Recording. Use the app, then press Finish.");
+    }
+
+    /** Makes a story of what was just done and plays it. */
+    finish() {
+      const story = this.film.text("film_recorded", performance.now() - this.since + 800);
+      const film = new Film(this.film.wasm, this.film.app, JSON.parse(story), null, false);
+      film.build(ghostRoot);
+      this.film.wasm.film_close(this.film.id);
+      Object.assign(this, { film, recorded: story, mode: "paused", standing: film.standing(), about: JSON.parse(film.text("film_about")) });
+      project.mode = "play";
+      this.seek(0);
+      this.play();
+    }
+
+    /** Drops every change, after which the film is the original, and offers to bring them back. */
     reset() {
       const { film } = this;
       const dropped = film.text("film_take");
@@ -491,10 +523,6 @@
       this.standing = film.standing();
       this.setMode("paused");
       this.drawAt(this.t);
-      ui.note.replaceChildren("Your changes are gone. ", Object.assign(document.createElement("button"), {
-        textContent: "Bring them back",
-        onclick: () => this.restore(dropped),
-      }));
       this.say("Your changes are gone. The film is the original again.");
     }
 
@@ -510,6 +538,7 @@
     // ── Remembering ────────────────────────────────────────────────────────────────────────
 
     save() {
+      if (project.mode === "record" || this.recorded) return;
       const take = this.film.text("film_take");
       try {
         if (JSON.parse(take).detours.length) localStorage.setItem(this.storageKey, take);
@@ -563,10 +592,16 @@
       });
 
       ui.play.onclick = () => this.toggle();
-      ui.take.onclick = () => (this.mode === "live" ? this.rejoin(true) : this.takeOver());
+      ui.take.onclick = () => {
+        if (this.mode !== "live") return this.takeOver();
+        return project.mode === "record" ? this.finish() : this.rejoin(true);
+      };
       ui.undo.onclick = () => this.undo();
       ui.reset.onclick = () => this.reset();
-      ui.save.onclick = () => download("take.json", this.film.text("film_take"));
+      ui.save.onclick = () => {
+        if (this.recorded) download("story.json", JSON.stringify(JSON.parse(this.recorded), null, 2));
+        else download("take.json", this.film.text("film_take"));
+      };
 
       const scrub = (event) => {
         const box = ui.line.getBoundingClientRect();
@@ -591,7 +626,7 @@
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
       if (this.mode === "live") {
         // The keyboard belongs to the app, except for the way out.
-        if (event.key === "Escape") this.rejoin(true);
+        if (event.key === "Escape") ui.take.click();
         return;
       }
       const onButton = shadow.activeElement?.matches("button");
@@ -620,7 +655,89 @@
       this.refresh();
       this.layout();
       this.drawAt(0);
-      if (!this.calm.matches && !document.hidden) this.play();
+      if (project.mode === "record") this.record();
+      else if (!this.calm.matches && !document.hidden) this.play();
+    }
+  }
+
+  // ── The movie ──────────────────────────────────────────────────────────────────────────────
+
+  /** What `continuum film` asks of the page. It draws still pictures; the command does the rest. */
+  class Movie {
+    constructor(film) {
+      this.film = film;
+      this.about = JSON.parse(film.text("film_about"));
+      this.frame = frameOf(this.about);
+      host.dataset.movie = "";
+      dress(this.about, this.frame);
+      ui.film.style.setProperty("--scale", 1);
+      ghostRoot.style.visibility = "hidden";
+    }
+
+    /** The film's size and length, and where the app and the captions are in it. */
+    describe() {
+      const { frame, about } = this;
+      const captionY = frame.y + about.height;
+      const context = new OffscreenCanvas(1, 1).getContext("2d");
+      const rgb = (colour) => {
+        context.fillStyle = colour;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+        return { r, g, b };
+      };
+      const style = getComputedStyle(host);
+      return JSON.stringify({
+        width: frame.width,
+        height: frame.height,
+        durationMs: about.durationMs,
+        captions: about.captions.length,
+        ink: rgb(style.getPropertyValue("--ink")),
+        accent: rgb(style.getPropertyValue("--accent")),
+        viewer: rgb(style.getPropertyValue("--viewer")),
+        app: { x: frame.x, y: frame.y, w: about.width, h: about.height },
+        captionY,
+      });
+    }
+
+    /** The pose of every frame, 14 numbers each, as base64. */
+    poses(fps, count) {
+      const all = new Float32Array(count * 14);
+      for (let i = 0; i < count; i++) {
+        this.film.wasm.film_pose(this.film.id, (i * 1000) / fps, this.film.poseAt, 14);
+        all.set(new Float32Array(this.film.wasm.memory.buffer, this.film.poseAt, 14), i * 14);
+      }
+      return new Uint8Array(all.buffer).toBase64?.() ?? btoa(Array.from(new Uint8Array(all.buffer), (b) => String.fromCharCode(b)).join(""));
+    }
+
+    /** The app at `rev` with nothing on top of it. */
+    plate(rev, detour) {
+      this.film.draw(appRoot, rev);
+      ui.film.classList.toggle("is-detour", detour);
+      this.caption(-1);
+      this.only(ui.window);
+    }
+
+    caption(index) { ui.caption.textContent = this.about.captions[index]?.text ?? ""; }
+
+    /** Just the cursor, `scale` times its size, on nothing. */
+    cursor(scale, detour) {
+      ui.film.classList.toggle("is-detour", detour);
+      this.only(ui.cursor);
+      Object.assign(ui.cursor.style, { margin: 0, transformOrigin: "0 0", transform: `scale(${scale})` });
+    }
+
+    only(shown) {
+      for (const part of [ui.window, appRoot, ui.cursor, ui.ring]) part.style.visibility = part === shown ? "visible" : "hidden";
+      if (shown === ui.window) appRoot.style.visibility = "visible";
+      host.style.background = document.documentElement.style.background = shown === ui.window ? this.about.backdrop : "transparent";
+    }
+
+    /** The whole frame at `t`, drawn by the browser. The tests hold the command's frames to it. */
+    whole(t) {
+      this.only(ui.window);
+      Object.assign(ui.cursor.style, { visibility: "visible", margin: "", transformOrigin: "" });
+      ui.ring.style.visibility = "visible";
+      Player.prototype.draw.call(this, this.film.pose(t));
     }
   }
 
@@ -644,11 +761,13 @@
 
   async function main() {
     const [wasm, app] = await Promise.all([loadWasm(project.wasm), appReady, document.fonts?.ready]);
-    const film = new Film(wasm, app, project.story, project.take, project.mode === "movie");
-    const player = new Player(film, project.story);
-    Object.assign(window, { continuumPlayer: player });
+    const movie = project.mode === "movie";
+    const film = new Film(wasm, app, project.story, project.take, movie);
+    const player = movie ? new Movie(film) : new Player(film);
+    window.continuumPlayer = player;
     await Promise.all([...document.fonts].map((font) => font.load().catch(() => {})));
     film.build(ghostRoot);
+    if (movie) return player.describe();
     player.standing = film.standing();
     const saved = project.mode === "play" && !project.take && player.saved();
     if (saved) {
@@ -658,7 +777,8 @@
     player.start();
   }
 
-  main().catch((error) => {
+  window.continuumReady = main();
+  window.continuumReady.catch((error) => {
     const problem = Object.assign(document.createElement("div"), { className: "problem", textContent: error.message });
     problem.setAttribute("role", "alert");
     shadow.append(problem);

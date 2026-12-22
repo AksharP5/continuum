@@ -124,6 +124,26 @@ pub fn check_steps(steps: [Step], duration_ms: u64) fails { Invalid } {
     }
 }
 
+/// This story with what someone just did in its place, `duration_ms` from start to finish. Typing in
+/// one field becomes one step. Captions don't carry over, because they were timed to the old steps.
+pub fn Story.recorded(s: Story, steps: [Step], duration_ms: u64) -> Story {
+    let story = s.clone()
+    story.steps.clear()
+    story.captions.clear()
+    for step in steps {
+        if !story.steps.is_empty() && step.continues(story.steps[story.steps.len() - 1]) {
+            let last = story.steps.len() - 1
+            story.steps[last].value = step.value.clone()
+            story.steps[last].over_ms = step.t_ms - story.steps[last].t_ms
+        } else {
+            story.steps.push(step.clone())
+        }
+    }
+    let last_ms = if steps.is_empty() { 0 } else { steps[steps.len() - 1].t_ms }
+    story.duration_ms = std.num.clamp(duration_ms, last_ms + 1, std.num.max(last_ms + 1, MAX_DURATION_MS))
+    story
+}
+
 /// Reads a take file.
 pub fn Take.parse(text: str) -> Take fails { Invalid } {
     let take = try { std.json.decode<Take>(text)? } catch {

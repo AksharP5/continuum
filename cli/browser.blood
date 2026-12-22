@@ -1,0 +1,168 @@
+/// A headless Chromium, driven over its DevTools protocol. It runs the app when a film is checked
+/// or filmed; nothing here knows what a film is.
+namespace continuum.cli
+
+pub struct Browser {
+    priv process: std.sys.IoChild
+    priv socket: http.WsConn
+    /// Chromium's profile and our page. Deleted when the browser closes.
+    priv dir: std.r#test.TempDir
+    priv session: str = ""
+    priv sent: u64 = 0
+}
+
+/// Part of the page, in CSS pixels.
+@derive(Copy, std.Json)
+pub struct Area { pub x: u64, pub y: u64, pub w: u64, pub h: u64 }
+
+/// How long Chromium gets to start, and to answer one request.
+const PATIENCE_MS: u64 = 30_000
+const NAMES: [str; 6] = [
+    "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+]
+
+@derive(std.Json)
+priv struct Trouble { message: str }
+
+priv fn within(ms: u64) -> u64 needs { std.sys.Clock } { http.read_deadline(std.sys.Clock.now(), ms) }
+
+priv fn start(dir: str) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env } fails { Fault } {
+    let names: Vec<str> = if std.sys.Env.var("CONTINUUM_CHROMIUM") is .Some(name) { [name] } else { [name.clone() for name in NAMES] }
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+    for name in names {
+        let cmd = std.sys.command(name)
+        for arg in [
+            "--headless=new", "--remote-debugging-port=0", "--user-data-dir=$dir", "--no-first-run", "--mute-audio",
+            "--hide-scrollbars", "--force-color-profile=srgb", "--disable-extensions", "--disable-background-networking",
+            "--disable-component-update", "--disable-sync", "about:blank",
+        ] { std.sys.arg(mut cmd, arg) }
+        return std.sys.spawn_io(cmd, options) catch { _ => continue }
+    }
+    fail Fault { msg: "can't start ${std.text.join(names, ", ")}; install Chromium or Chrome, or set CONTINUUM_CHROMIUM to its path" }
+}
+
+/// Chromium writes the port it chose, and the path to connect to, into its profile.
+priv fn endpoint(mut process: std.sys.IoChild, dir: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Fault } {
+    let path = std.path.join(dir, "DevToolsActivePort")
+    let deadline = within(PATIENCE_MS)
+    while std.sys.Clock.now() < deadline {
+        let lines = (std.sys.Fs.read_text(path) ?? "").lines()
+        if lines.len() == 2 { return "ws://127.0.0.1:${lines[0]}${lines[1]}" }
+        if (process.wait_within(5_000_000) ?? .None) is .Some(_) { break }
+    }
+    fail Fault { msg: "Chromium didn't start" }
+}
+
+pub fn Browser.open() -> Browser
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+    fails { Fault } {
+    let dir = std.r#test.TempDir.with_prefix("continuum") catch { _ => fail Fault { msg: "can't make a temporary folder" } }
+    let process = start(dir.path()) catch {
+        Fault { msg } => {
+            dir.close_quiet()
+            fail Fault { msg }
+        }
+    }
+    let socket = try {
+        let url = endpoint(mut process, dir.path())?
+        // A picture of a large app in one message.
+        let limits = http.WsClientConfig { max_frame_bytes: 512 << 20, max_message_bytes: 512 << 20 }
+        let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true, client: limits }
+        provide { http.LiteralLookup } {
+            http.WsConn.connect(url, [], .None, config)?
+        }
+    } catch {
+        _ => {
+            process.abort()
+            dir.close_quiet()
+            fail Fault { msg: "can't talk to Chromium" }
+        }
+    }
+    Browser { process, socket, dir }
+}
+
+pub fn Browser.close(move b: Browser) needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let Browser { process, socket, dir, session: _, sent: _ } = move b
+    socket.abort()
+    process.abort()
+    dir.close_quiet()
+}
+
+/// Calls a DevTools method and answers the whole reply.
+priv fn Browser.call(mut b: Browser, method: str, params: str) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Fault } {
+    b.sent += 1
+    let id = b.sent
+    let session = if b.session.is_empty() { "" } else { ",\"sessionId\":\"${b.session}\"" }
+    let deadline = within(PATIENCE_MS)
+    try {
+        b.socket.send_text("{\"id\":$id,\"method\":\"$method\",\"params\":$params$session}", deadline)?
+        while b.socket.next_event(deadline)? is .Some(event) {
+            let .Message(.Text(reply)) = event else { continue }
+            let json = std.json.Cursor.new(reply)
+            if json.opt_u64("id")? != .Some(id) { continue }
+            if json.opt_field("error")? is .Some(error) { fail Fault { msg: "Chromium refused $method: ${error.decode<Trouble>()?.message}" } }
+            return reply
+        }
+    } catch {
+        Fault { msg } => fail Fault { msg }
+        _ => ()
+    }
+    fail Fault { msg: "Chromium stopped answering" }
+}
+
+/// Opens `html` in a page `width` by `height` CSS pixels, each `scale` pixels wide.
+pub fn Browser.show(mut b: Browser, html: str, width: u64, height: u64, scale: f64)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Fault } {
+    let path = std.path.join(b.dir.path(), "film.html")
+    std.sys.write_text(path, html) catch { _ => fail Fault { msg: "can't write $path" } }
+    b.session = ""
+    let made = b.call("Target.createTarget", "{\"url\":\"about:blank\"}")?
+    let joined = b.call("Target.attachToTarget", "{\"targetId\":\"${pick(made, ["result", "targetId"])?}\",\"flatten\":true}")?
+    b.session = pick(joined, ["result", "sessionId"])?
+    b.resize(width, height, scale)?
+    let _ = b.call("Page.navigate", "{\"url\":${std.json.encode("file://$path")}}")?
+}
+
+pub fn Browser.resize(mut b: Browser, width: u64, height: u64, scale: f64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Fault } {
+    let _ = b.call("Emulation.setDeviceMetricsOverride", "{\"width\":$width,\"height\":$height,\"deviceScaleFactor\":$scale,\"mobile\":false}")?
+}
+
+/// Makes the page's own background see-through, for pictures of one thing on its own.
+pub fn Browser.clear_background(mut b: Browser) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Fault } {
+    let _ = b.call("Emulation.setDefaultBackgroundColorOverride", "{\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":0}}")?
+}
+
+/// The string at a path of keys in a JSON object.
+priv fn pick(json: str, path: [str]) -> str fails { Fault } {
+    follow(std.json.Cursor.new(json), path) catch { _ => fail Fault { msg: "Chromium sent an answer that makes no sense" } }
+}
+
+priv fn follow(at: std.json.Cursor, path: [str]) -> str fails { std.json.Bad } {
+    if path.is_empty() { at.as_str()? } else { follow(at.field(path[0])?, path[1..path.len()])? }
+}
+
+/// Runs JavaScript in the page and answers its value, which must be a string or nothing. Waits for
+/// promises. Whatever the script throws is the fault.
+pub fn Browser.run(mut b: Browser, script: str) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Fault } {
+    let reply = b.call("Runtime.evaluate", "{\"expression\":${std.json.encode(script)},\"returnByValue\":true,\"awaitPromise\":true}")?
+    let result = std.json.Cursor.new(reply).field("result") catch { _ => fail Fault { msg: "Chromium sent an answer that makes no sense" } }
+    if (result.opt_field("exceptionDetails") ?? .None) is .Some(_) {
+        let thrown = pick(reply, ["result", "exceptionDetails", "exception", "description"]) ?? "the page failed"
+        // The first line is what went wrong; the rest is where, inside the player.
+        let line = thrown.lines()[0]
+        fail Fault { msg: if line.starts_with("Error: ") { line[7..line.len()].clone() } else { line.clone() } }
+    }
+    pick(reply, ["result", "result", "value"]) ?? ""
+}
+
+/// A picture of part of the page, as a base64 PNG.
+pub fn Browser.shoot(mut b: Browser, area: Area) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Fault } {
+    let clip = "{\"x\":${area.x},\"y\":${area.y},\"width\":${area.w},\"height\":${area.h},\"scale\":1}"
+    let reply = b.call("Page.captureScreenshot", "{\"format\":\"png\",\"optimizeForSpeed\":true,\"clip\":$clip}")?
+    pick(reply, ["result", "data"])?
+}

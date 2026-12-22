@@ -272,6 +272,11 @@ pub fn Session.take(s: Session) -> Take {
     Take { version: 1, detours }
 }
 
+/// What the viewer has done since they took over, as a story of its own that lasts `duration_ms`.
+pub fn Session.recorded(s: Session, duration_ms: u64) -> Story {
+    if s.live is .Some(live) { s.story.recorded(live.steps, duration_ms) } else { s.story.recorded([], duration_ms) }
+}
+
 /// Whether the film keeps anything a viewer changed, counting what they are changing now.
 pub fn Session.keeps_changes(s: Session) -> bool {
     for i in 0..s.anchors.len() {

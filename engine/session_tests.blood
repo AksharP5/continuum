@@ -129,6 +129,16 @@ test "a viewer's change stays in the film after they rejoin, and what they were 
     assert first.blend == 1.0 && (s.ledger.read("issue/0/title", first.rev) ?? "") == "Offline sync, my way"
 }
 
+test "a movie stops the story while it shows a detour, then carries on" {
+    let movie = film(true, [continuum.Detour { at_ms: 3500, steps: [continuum.Step { t_ms: 0, input: .Some("title"), value: .Some("New") }] }])?
+    let span = movie.program.spans[0]
+    let length = (span.end - span.start).to_f64()
+    assert movie.program.moment(3000.0) == .{ story_ms: 3000.0, detours: 0, through: 1.0 }
+    assert movie.program.moment(3500.0 + length / 2.0) == .{ story_ms: 3500.0, detours: 1, through: 0.5 }
+    assert movie.program.moment(4500.0 + length) == .{ story_ms: 4500.0, detours: 1, through: 1.0 }
+    assert movie.program.duration_ms.to_f64() == 12000.0 + length
+}
+
 test "a change the story can't run with is held back, and the others stay" {
     let s = film(false, [])?
     assert build(mut s)

@@ -95,6 +95,32 @@ pub fn Program.of(story: Story, detours: [Detour], performed: bool) -> Program {
     p
 }
 
+/// A moment of a movie, on the story's own clock.
+@derive(Copy, Eq, Show)
+pub struct Moment {
+    pub story_ms: f64
+    /// How many detours have begun.
+    pub detours: u64
+    /// How far the latest one is, from 0 to 1.
+    pub through: f32
+}
+
+/// The story's clock stands still while a detour is performed.
+pub fn Program.moment(p: Program, t: f64) -> Moment {
+    let held: f64 = 0.0
+    let moment = Moment { story_ms: t, detours: 0, through: 1.0 }
+    for span in p.spans {
+        let start = span.start.to_f64()
+        let end = span.end.to_f64()
+        if t < start { break }
+        moment.detours += 1
+        moment.through = std.num.min<f64>((t - start) / (end - start), 1.0).to_f32()
+        held += std.num.min<f64>(t, end) - start
+    }
+    moment.story_ms = t - held
+    moment
+}
+
 /// Makes room in the captions for `start..end`, which shows `text`.
 priv fn hold_captions(captions: [Caption], start: u64, end: u64, text: str) -> Vec<Caption> {
     let out: Vec<Caption> = []

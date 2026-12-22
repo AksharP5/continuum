@@ -1,0 +1,12 @@
+/// The `continuum` command: checks stories, builds the page they play on, and films them. Chromium
+/// runs the app for `check` and `film`; ffmpeg writes the video.
+Package {
+    name: "continuum-cli"
+    version: "0.1.0"
+    entry: "continuum.cli.main"
+    deps: [
+        Dep { name: "continuum" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "image", source: .Blood }
+    ]
+}

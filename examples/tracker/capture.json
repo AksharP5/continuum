@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "title": "Halyard: close an issue in ten seconds",
+  "width": 1440,
+  "height": 900,
+  "durationMs": 11000,
+  "backdrop": "#12352b",
+  "ink": "#eef5ec",
+  "accent": "#1f7a5a",
+  "captions": [
+    {
+      "tMs": 400,
+      "endMs": 3100,
+      "text": "Find any issue in a few letters."
+    },
+    {
+      "tMs": 3700,
+      "endMs": 5600,
+      "text": "The whole story on one page."
+    },
+    {
+      "tMs": 6000,
+      "endMs": 7900,
+      "text": "Fixed. The team sees it at once."
+    },
+    {
+      "tMs": 8500,
+      "endMs": 10700,
+      "text": "On to the next one."
+    }
+  ],
+  "frames": [
+    { "tMs": 0, "focus": null, "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"Search"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue:FN-29","x":32,"y":185,"w":1376,"h":64,"text":"Voice notes cut off at 60 seconds"},
+      {"id":"issue","x":32,"y":249,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-19","x":32,"y":313,"w":1376,"h":64,"text":"Dark mode flashes white on launch"},
+      {"id":"issue:FN-34","x":32,"y":377,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"},
+      {"id":"issue:FN-27","x":32,"y":441,"w":1376,"h":64,"text":"Photos lose their location on import"},
+      {"id":"issue:FN-24","x":32,"y":505,"w":1376,"h":64,"text":"Search ignores accents"},
+      {"id":"issue:FN-16","x":32,"y":569,"w":1376,"h":64,"text":"PDF export drops tables"},
+      {"id":"issue:FN-26","x":32,"y":633,"w":1376,"h":64,"text":"Share sheet opens behind the keyboard"},
+      {"id":"issue:FN-12","x":32,"y":697,"w":1376,"h":64,"text":"Widget shows yesterday's notes"}
+    ] },
+    { "tMs": 1500, "focus": "search", "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"Search"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue:FN-29","x":32,"y":185,"w":1376,"h":64,"text":"Voice notes cut off at 60 seconds"},
+      {"id":"issue","x":32,"y":249,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-19","x":32,"y":313,"w":1376,"h":64,"text":"Dark mode flashes white on launch"},
+      {"id":"issue:FN-34","x":32,"y":377,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"},
+      {"id":"issue:FN-27","x":32,"y":441,"w":1376,"h":64,"text":"Photos lose their location on import"},
+      {"id":"issue:FN-24","x":32,"y":505,"w":1376,"h":64,"text":"Search ignores accents"},
+      {"id":"issue:FN-16","x":32,"y":569,"w":1376,"h":64,"text":"PDF export drops tables"},
+      {"id":"issue:FN-26","x":32,"y":633,"w":1376,"h":64,"text":"Share sheet opens behind the keyboard"},
+      {"id":"issue:FN-12","x":32,"y":697,"w":1376,"h":64,"text":"Widget shows yesterday's notes"}
+    ] },
+    { "tMs": 1614, "focus": "search", "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"O"},
+      {"id":"clear","x":933,"y":26,"w":57,"h":32,"text":"Clear"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue:FN-29","x":32,"y":185,"w":1376,"h":64,"text":"Voice notes cut off at 60 seconds"},
+      {"id":"issue","x":32,"y":249,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-19","x":32,"y":313,"w":1376,"h":64,"text":"Dark mode flashes white on launch"},
+      {"id":"issue:FN-34","x":32,"y":377,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"},
+      {"id":"issue:FN-27","x":32,"y":441,"w":1376,"h":64,"text":"Photos lose their location on import"},
+      {"id":"issue:FN-24","x":32,"y":505,"w":1376,"h":64,"text":"Search ignores accents"},
+      {"id":"issue:FN-16","x":32,"y":569,"w":1376,"h":64,"text":"PDF export drops tables"},
+      {"id":"issue:FN-26","x":32,"y":633,"w":1376,"h":64,"text":"Share sheet opens behind the keyboard"},
+      {"id":"issue:FN-12","x":32,"y":697,"w":1376,"h":64,"text":"Widget shows yesterday's notes"}
+    ] },
+    { "tMs": 1751, "focus": "search", "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"Of"},
+      {"id":"clear","x":933,"y":26,"w":57,"h":32,"text":"Clear"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue:FN-29","x":32,"y":185,"w":1376,"h":64,"text":"Voice notes cut off at 60 seconds"},
+      {"id":"issue","x":32,"y":249,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-34","x":32,"y":313,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"}
+    ] },
+    { "tMs": 1842, "focus": "search", "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"Off"},
+      {"id":"clear","x":933,"y":26,"w":57,"h":32,"text":"Clear"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue:FN-29","x":32,"y":185,"w":1376,"h":64,"text":"Voice notes cut off at 60 seconds"},
+      {"id":"issue","x":32,"y":249,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-34","x":32,"y":313,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"}
+    ] },
+    { "tMs": 1980, "focus": "search", "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"Offl"},
+      {"id":"clear","x":933,"y":26,"w":57,"h":32,"text":"Clear"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue","x":32,"y":185,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-34","x":32,"y":249,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"}
+    ] },
+    { "tMs": 2060, "focus": "search", "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"Offli"},
+      {"id":"clear","x":933,"y":26,"w":57,"h":32,"text":"Clear"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue","x":32,"y":185,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-34","x":32,"y":249,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"}
+    ] },
+    { "tMs": 2208, "focus": "search", "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"Offlin"},
+      {"id":"clear","x":933,"y":26,"w":57,"h":32,"text":"Clear"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue","x":32,"y":185,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-34","x":32,"y":249,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"}
+    ] },
+    { "tMs": 2300, "focus": "search", "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"Offline"},
+      {"id":"clear","x":933,"y":26,"w":57,"h":32,"text":"Clear"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue","x":32,"y":185,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-34","x":32,"y":249,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"}
+    ] },
+    { "tMs": 3400, "focus": "issue", "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"Offline"},
+      {"id":"clear","x":933,"y":26,"w":57,"h":32,"text":"Clear"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue","x":32,"y":185,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-34","x":32,"y":249,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"}
+    ] },
+    { "tMs": 3600, "focus": null, "elements": [
+      {"id":"back","x":36,"y":22,"w":123,"h":40,"text":"All issues"},
+      {"id":"archive","x":1319,"y":22,"w":85,"h":40,"text":"Archive"},
+      {"id":"title","x":36,"y":136,"w":996,"h":66,"text":"Offline sync"},
+      {"id":"draft","x":48,"y":436,"w":843,"h":48,"text":"Write a comment"},
+      {"id":"comment","x":901,"y":436,"w":120,"h":48,"text":"Comment"},
+      {"id":"status","x":1092,"y":165,"w":300,"h":48,"text":"Open"},
+      {"id":"priority","x":1092,"y":264,"w":300,"h":48,"text":"High"},
+      {"id":"owner","x":1092,"y":362,"w":300,"h":48,"text":"Mara"}
+    ] },
+    { "tMs": 5300, "focus": "status", "elements": [
+      {"id":"back","x":36,"y":22,"w":123,"h":40,"text":"All issues"},
+      {"id":"archive","x":1319,"y":22,"w":85,"h":40,"text":"Archive"},
+      {"id":"title","x":36,"y":136,"w":996,"h":66,"text":"Offline sync"},
+      {"id":"draft","x":48,"y":436,"w":843,"h":48,"text":"Write a comment"},
+      {"id":"comment","x":901,"y":436,"w":120,"h":48,"text":"Comment"},
+      {"id":"status","x":1092,"y":165,"w":300,"h":48,"text":"Open"},
+      {"id":"priority","x":1092,"y":264,"w":300,"h":48,"text":"High"},
+      {"id":"owner","x":1092,"y":362,"w":300,"h":48,"text":"Mara"}
+    ] },
+    { "tMs": 5900, "focus": "status", "elements": [
+      {"id":"back","x":36,"y":22,"w":123,"h":40,"text":"All issues"},
+      {"id":"archive","x":1319,"y":22,"w":85,"h":40,"text":"Archive"},
+      {"id":"title","x":36,"y":136,"w":996,"h":66,"text":"Offline sync"},
+      {"id":"draft","x":48,"y":490,"w":843,"h":48,"text":"Write a comment"},
+      {"id":"comment","x":901,"y":490,"w":120,"h":48,"text":"Comment"},
+      {"id":"status","x":1092,"y":165,"w":300,"h":48,"text":"Fixed"},
+      {"id":"priority","x":1092,"y":264,"w":300,"h":48,"text":"High"},
+      {"id":"owner","x":1092,"y":362,"w":300,"h":48,"text":"Mara"}
+    ] },
+    { "tMs": 8200, "focus": "back", "elements": [
+      {"id":"back","x":36,"y":22,"w":123,"h":40,"text":"All issues"},
+      {"id":"archive","x":1319,"y":22,"w":85,"h":40,"text":"Archive"},
+      {"id":"title","x":36,"y":136,"w":996,"h":66,"text":"Offline sync"},
+      {"id":"draft","x":48,"y":490,"w":843,"h":48,"text":"Write a comment"},
+      {"id":"comment","x":901,"y":490,"w":120,"h":48,"text":"Comment"},
+      {"id":"status","x":1092,"y":165,"w":300,"h":48,"text":"Fixed"},
+      {"id":"priority","x":1092,"y":264,"w":300,"h":48,"text":"High"},
+      {"id":"owner","x":1092,"y":362,"w":300,"h":48,"text":"Mara"}
+    ] },
+    { "tMs": 8400, "focus": null, "elements": [
+      {"id":"search","x":436,"y":20,"w":560,"h":44,"text":"Offline"},
+      {"id":"clear","x":933,"y":26,"w":57,"h":32,"text":"Clear"},
+      {"id":"new","x":1276,"y":20,"w":116,"h":44,"text":"New issue"},
+      {"id":"issue","x":32,"y":185,"w":1376,"h":64,"text":"Offline sync"},
+      {"id":"issue:FN-34","x":32,"y":249,"w":1376,"h":64,"text":"Offline maps go stale after a route edit"}
+    ] }
+  ]
+}

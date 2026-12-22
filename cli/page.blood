@@ -1,0 +1,145 @@
+/// A film as one page: the story, the app, the player and the engine, with nothing left outside.
+namespace continuum.cli
+
+/// Why a command stopped, in words for the person who ran it.
+@derive(Eq, Show)
+pub struct Fault { pub msg: str }
+
+/// A story and the files it names.
+pub struct Project {
+    pub story: continuum.Story
+    pub take: Option<continuum.Take> = .None
+    priv app: str
+    priv style: str
+}
+
+pub enum Mode {
+    /// Plays the film and lets the viewer take over.
+    Play
+    /// Records a new story from what someone does in the app.
+    Record
+    /// Draws pictures for `film`.
+    Movie
+}
+
+/// What the player reads from the page.
+@derive(std.Json)
+priv struct Contents {
+    story: continuum.Story
+    take: Option<continuum.Take>
+    mode: str
+    id: str
+    css: str
+    wasm: str
+}
+
+priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { Fault } {
+    std.sys.Fs.read_text(path) catch { _ => fail Fault { msg: "can't read $path" } }
+}
+
+/// Loads the story or capture at `path` with the app beside it, and the take file if one is named.
+pub fn Project.load(path: str, take: Option<str>) -> Project needs { std.sys.Fs } fails { Fault } {
+    let text = read_text(path)?
+    let story = continuum.Story.from_file(text) catch { continuum.Invalid { reason } => fail Fault { msg: "$path: $reason" } }
+    let dir = std.path.parent(path) ?? "."
+    let app = read_text(std.path.join(dir, story.app))?
+    let style_path = std.path.join(dir, story.style)
+    let style = pack_urls(read_text(style_path)?, std.path.parent(style_path) ?? ".") catch {
+        Fault { msg } => fail Fault { msg: "$style_path: $msg" }
+    }
+    let project = Project { story, app, style }
+    if take is .Some(file) {
+        let saved = read_text(file)?
+        let read = continuum.Take.parse(saved) catch { continuum.Invalid { reason } => fail Fault { msg: "$file: $reason" } }
+        project.take = .Some(read)
+    }
+    project
+}
+
+/// Replaces every `url(file)` in a stylesheet with the file itself, read from `dir`.
+pub fn pack_urls(css: str, dir: str) -> str needs { std.sys.Fs } fails { Fault } {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let open = css.find_from("url(", at) catch { _ => break }
+        let close = css.find_from(")", open) catch { _ => break }
+        out.push(css[at..open])
+        let name = css[open + 4..close].trim()
+        if name.len() > 1 && (name.starts_with("\"") || name.starts_with("'")) { name = name[1..name.len() - 1].clone() }
+        if name.starts_with("data:") || name.starts_with("#") {
+            out.push(css[open..close + 1])
+        } else {
+            if name.contains("//") { fail Fault { msg: "url($name) is on the network; a film has to work without one, so keep the file beside the app" } }
+            let path = std.path.join(dir, name)
+            let bytes = std.sys.Fs.read(path) catch { _ => fail Fault { msg: "can't read $path" } }
+            let kind = std.mime.from_path(name) ?? "application/octet-stream"
+            out.push("url(data:$kind;base64,")
+            out.push(std.enc.base64_str(bytes, .Standard))
+            out.push(")")
+        }
+        at = close + 1
+    }
+    out.push(css[at..css.len()])
+    out
+}
+
+priv fn unpack(base64: str) -> str {
+    std.text.from_utf8_lossy(std.enc.base64_decode_vec(base64, .Standard) ?? [])
+}
+
+/// Text that can't end the `<script>` or `<style>` it is put in.
+priv fn inert(text: str) -> str {
+    text.replace("</script", "<\\/script").replace("</style", "<\\/style").replace("<!--", "<\\!--")
+}
+
+/// Names the film, so a viewer's changes come back to the same story and app and to no other.
+priv fn Project.id(p: Project) -> str {
+    let all = std.json.encode(p.story)
+    all.push(p.app)
+    std.enc.hex_str(std.crypto.sha256(all))[0..16].clone()
+}
+
+pub fn Project.page(p: Project, mode: Mode) -> str {
+    let story = p.story.clone()
+    if mode is .Record {
+        story.steps.clear()
+        story.captions.clear()
+    }
+    let contents = std.json.encode(Contents {
+        story
+        take: p.take.clone()
+        mode: match mode {
+            .Play => "play"
+            .Record => "record"
+            .Movie => "movie"
+        }
+        id: p.id()
+        css: unpack(continuum.cli.bundled.PLAYER_STYLE)
+        wasm: continuum.cli.bundled.ENGINE
+    })
+    let title = p.story.title.replace("&", "&amp;").replace("<", "&lt;")
+    fill(unpack(continuum.cli.bundled.SHELL), [
+        ("title", title)
+        ("style", inert(p.style))
+        ("project", contents.replace("<", "\\u003c"))
+        ("player", unpack(continuum.cli.bundled.PLAYER))
+        ("app", inert(p.app))
+    ])
+}
+
+/// Puts each value where the template says `{{name}}`. Values aren't searched again.
+priv fn fill(template: str, values: [(str, str)]) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let open = template.find_from("{{", at) catch { _ => break }
+        let close = template.find_from("}}", open) catch { _ => break }
+        out.push(template[at..open])
+        for (name, value) in values {
+            if name == template[open + 2..close] { out.push(value) }
+        }
+        at = close + 2
+    }
+    out.push(template[at..template.len()])
+    out
+}

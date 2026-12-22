@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "detours": [
+    {
+      "atMs": 5000,
+      "caption": "Pause. A viewer takes over.",
+      "steps": [
+        {"tMs":406,"input":"title","value":"Offline sync,"},
+        {"tMs":533,"input":"title","value":"Offline sync, "},
+        {"tMs":632,"input":"title","value":"Offline sync, f"},
+        {"tMs":714,"input":"title","value":"Offline sync, fi"},
+        {"tMs":838,"input":"title","value":"Offline sync, fin"},
+        {"tMs":941,"input":"title","value":"Offline sync, fina"},
+        {"tMs":1034,"input":"title","value":"Offline sync, final"},
+        {"tMs":1136,"input":"title","value":"Offline sync, finall"},
+        {"tMs":1220,"input":"title","value":"Offline sync, finally"},
+        {"tMs":2032,"input":"priority","value":"Urgent"},
+        {"tMs":3219,"input":"draft","value":"S"},
+        {"tMs":3333,"input":"draft","value":"Sh"},
+        {"tMs":3457,"input":"draft","value":"Shi"},
+        {"tMs":3561,"input":"draft","value":"Ship"},
+        {"tMs":3669,"input":"draft","value":"Ship "},
+        {"tMs":3783,"input":"draft","value":"Ship i"},
+        {"tMs":3910,"input":"draft","value":"Ship it"},
+        {"tMs":4002,"input":"draft","value":"Ship it "},
+        {"tMs":4125,"input":"draft","value":"Ship it i"},
+        {"tMs":4221,"input":"draft","value":"Ship it in"},
+        {"tMs":4313,"input":"draft","value":"Ship it in "},
+        {"tMs":4412,"input":"draft","value":"Ship it in 2"},
+        {"tMs":4528,"input":"draft","value":"Ship it in 2."},
+        {"tMs":4658,"input":"draft","value":"Ship it in 2.4"},
+        {"tMs":4760,"input":"draft","value":"Ship it in 2.4."},
+        {"tMs":5382,"click":"comment"}
+      ]
+    }
+  ]
+}

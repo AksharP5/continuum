@@ -1,0 +1,148 @@
+/// The `continuum` command.
+namespace continuum.cli
+
+pub const VERSION: str = "0.1.0"
+
+/// Product films people can take over.
+@derive(cli.Command)
+priv enum Do {
+    @cli.Command(help: "Start a film: a small app and a story about it")
+    New {
+        @cli.Command(positional: true, value_name: "FOLDER", help: "Where to put it")
+        folder: str
+    }
+    @cli.Command(help: "Run a story through its app and list what happens")
+    Check {
+        @cli.Command(positional: true, value_name: "STORY", help: "A story or a capture, with its app beside it")
+        story: str
+        @cli.Command(value_name: "FILE", help: "Include what a viewer did, saved from the player")
+        take: Option<str>
+    }
+    @cli.Command(help: "Make the page people watch and take over")
+    Build {
+        @cli.Command(positional: true, value_name: "STORY", help: "A story or a capture, with its app beside it")
+        story: str
+        @cli.Command(short: "o", value_name: "FILE", help: "Where to write (default: STORY with .html)")
+        output: Option<str>
+        @cli.Command(value_name: "FILE", help: "Include what a viewer did, saved from the player")
+        take: Option<str>
+    }
+    @cli.Command(help: "Make a page that records a new story from what you do in the app")
+    Record {
+        @cli.Command(positional: true, value_name: "STORY", help: "A story for the size, colours and app; its steps are left out")
+        story: str
+        @cli.Command(short: "o", value_name: "FILE", help: "Where to write (default: record.html beside STORY)")
+        output: Option<str>
+    }
+    @cli.Command(help: "Make the movie")
+    Film {
+        @cli.Command(positional: true, value_name: "STORY", help: "A story or a capture, with its app beside it")
+        story: str
+        @cli.Command(short: "o", value_name: "FILE", help: ".mp4, .webm, .gif or .y4m (default: STORY with .mp4)")
+        output: Option<str>
+        @cli.Command(value_name: "FILE", help: "Show what a viewer did, saved from the player")
+        take: Option<str>
+        @cli.Command(value_name: "N", help: "Frames per second (default 60, or 25 for .gif)")
+        fps: Option<u64>
+        @cli.Command(value_name: "N", help: "Picture size: 0.5, 1, 1.5, 2 or 3 (default 1)")
+        scale: Option<str>
+    }
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out_or_broken_pipe("$text\n") }
+
+/// `a/story.json` with another ending.
+priv fn beside(path: str, ending: str) -> str {
+    if path.ends_with(".json") { "${path[0..path.len() - 5]}$ending" } else { "$path$ending" }
+}
+
+priv fn seconds(ms: u64) -> str { "${ms / 1000}.${ms % 1000 / 100}" }
+
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { Fault } {
+    std.sys.write_text(path, text) catch { _ => fail Fault { msg: "can't write $path" } }
+}
+
+priv fn do_new(folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { Fault } {
+    let files = [
+        ("story.json", continuum.cli.bundled.STARTER_STORY)
+        ("app.js", continuum.cli.bundled.STARTER_APP)
+        ("app.css", continuum.cli.bundled.STARTER_STYLE)
+    ]
+    for (name, _) in files {
+        let path = std.path.join(folder, name)
+        if std.sys.Fs.exists(path) ?? true { fail Fault { msg: "$path is already there" } }
+    }
+    std.sys.Fs.make_dir_all(folder) catch { _ => fail Fault { msg: "can't make $folder" } }
+    for (name, content) in files { write(std.path.join(folder, name), unpack(content))? }
+    say("$folder is ready.\nwatch it: continuum build $folder/story.json\nfilm it:  continuum film $folder/story.json")
+}
+
+priv fn do_build(story: str, output: str, take: Option<str>, mode: Mode) needs { std.sys.Fs, std.sys.Stdio } fails { Fault } {
+    let page = Project.load(story, take)?.page(mode)
+    write(output, page)?
+    say("$output: ${page.len() / 1024} KB, works offline")
+}
+
+priv fn do_check(path: str, take: Option<str>)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Fault } {
+    let project = Project.load(path, take)?
+    let browser = Browser.open()?
+    defer { browser.close() }
+    browser.show(project.page(.Movie), project.story.width, project.story.height, 1.0)?
+    let _ = browser.run(READY)?
+    let aside = browser.run("continuumPlayer.film.standing().held.join(', ')")?
+    for step in project.story.steps {
+        let what = if step.value is .Some(value) { "type ${std.json.encode(value)} into ${step.target()}" } else { "click ${step.target()}" }
+        let at = seconds(step.t_ms)
+        say("${" ".repeat(6 - std.num.min(at.len(), 6))}$at s  $what")
+    }
+    if !aside.is_empty() { say("set aside, because the story can't run with them: $aside") }
+    let n = project.story.steps.len()
+    say("$path: ${if n == 1 { "1 step runs" } else { "$n steps run" }}, ${seconds(project.story.duration_ms)} s")
+}
+
+priv fn do_film(story: str, output: str, take: Option<str>, fps: Option<u64>, scale: Option<str>)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks } fails { Fault } {
+    let known = [".mp4", ".webm", ".gif", ".y4m"].any { ending => output.ends_with(ending) }
+    if !known { fail Fault { msg: "$output doesn't end in .mp4, .webm, .gif or .y4m" } }
+    let rate = fps ?? (if output.ends_with(".gif") { 25u64 } else { 60 })
+    if rate == 0 || rate > 240 { fail Fault { msg: "--fps is between 1 and 240" } }
+    let size = match scale ?? "1" {
+        "0.5" => 0.5
+        "1" => 1.0
+        "1.5" => 1.5
+        "2" => 2.0
+        "3" => 3.0
+        other => fail Fault { msg: "--scale is 0.5, 1, 1.5, 2 or 3, not $other" }
+    }
+    let project = Project.load(story, take)?
+    let began = std.perf.now_ns()
+    let made = film(project, Options { output: output.clone(), fps: rate, scale: size })?
+    let took = (std.perf.now_ns() - began) / 1_000_000
+    say("$output: ${seconds(made.duration_ms)} s at ${made.width}x${made.height}, ${made.frames} frames from ${made.pictures} pictures in ${seconds(took)} s")
+}
+
+priv fn run(args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks } fails { Fault } {
+    let what = cli.parse_versioned<Do>("continuum", VERSION, args) catch { usage => return cli.report(usage) }
+    match move what {
+        .New { folder } => do_new(folder)?
+        .Check { story, take } => do_check(story, take)?
+        .Build { story, output, take } => do_build(story, output ?? beside(story, ".html"), take, .Play)?
+        .Record { story, output } => do_build(story, output ?? std.path.join(std.path.parent(story) ?? ".", "record.html"), .None, .Record)?
+        .Film { story, output, take, fps, scale } => do_film(story, output ?? beside(story, ".mp4"), take, fps, scale)?
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        std.sys.Process.ignore_sigpipe()
+        run(std.os.args()) catch {
+            Fault { msg } => {
+                std.sys.Stdio.eprintln("continuum: $msg")
+                1
+            }
+        }
+    }
+}

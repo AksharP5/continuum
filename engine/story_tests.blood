@@ -46,3 +46,20 @@ test "a malformed capture says which frame is wrong" {
     assert refusal("${head}[{\"tMs\":0,\"elements\":[]},{\"tMs\":0,\"elements\":[]}]}") == "frame 2 at 0 ms is not after the one before it"
     assert refusal("${head}[{\"tMs\":0,\"elements\":[],\"focus\":\"x\"}]}") == "frame 1 focuses \"x\", which is not one of its elements"
 }
+
+test "a recording becomes a story, with typing in one field as one step" {
+    let base = Story { version: 1, width: 10, height: 10, duration_ms: 1, captions: [Caption { t_ms: 0, end_ms: 1, text: "old" }] }
+    let story = base.recorded([
+        Step { t_ms: 400, input: .Some("search"), value: .Some("O") },
+        Step { t_ms: 900, input: .Some("search"), value: .Some("Off") },
+        Step { t_ms: 2000, click: .Some("issue") },
+        Step { t_ms: 2600, click: .Some("issue") },
+    ], 4000)
+    story.check()?
+    assert story.duration_ms == 4000 && story.captions.is_empty()
+    assert story.steps == [
+        Step { t_ms: 400, input: .Some("search"), value: .Some("Off"), over_ms: 500 },
+        Step { t_ms: 2000, click: .Some("issue") },
+        Step { t_ms: 2600, click: .Some("issue") },
+    ]
+}

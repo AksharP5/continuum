@@ -32,6 +32,7 @@
   opacity: 0;
   pointer-events: none;
 }
+:host([data-movie]) .is-detour .window::after { opacity: 1; }
 :host([data-mode="live"]) .window::after { opacity: 1; transition: opacity 160ms; }
 ::slotted(div) { position: absolute; inset: 0; overflow: hidden; }
 ::slotted([slot="ghost"]) { pointer-events: none; visibility: hidden; }
@@ -73,6 +74,7 @@ button {
 }
 button:hover { background: rgb(255 255 255 / 0.1); }
 button[hidden] { display: none; }
+button:disabled { opacity: 0.4; cursor: default; background: none; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .main { background: var(--ink); color: var(--backdrop); }
 .main:hover { background: var(--ink); opacity: 0.88; }

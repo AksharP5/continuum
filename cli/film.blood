@@ -1,0 +1,313 @@
+/// Filming. Chromium draws one picture for each state the app is in, once. The command draws every
+/// frame from those: the cuts between them, the captions and the cursor. Pictures, frames and
+/// video are made at the same time, so the film is done soon after its last picture.
+namespace continuum.cli
+
+/// What the page says about the film.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Set {
+    width: u64
+    height: u64
+    duration_ms: u64
+    captions: u64
+    ink: Rgb
+    accent: Rgb
+    viewer: Rgb
+    app: Area
+    caption_y: u64
+}
+
+/// A film frame as the page's engine poses it, in the order the player's `write_pose` lists.
+@derive(Copy, Eq)
+priv struct Shot {
+    x: f32, y: f32, press: f32, ring_x: f32, ring_y: f32, ring_radius: f32, ring_alpha: f32
+    rev: u32, from_rev: u32, blend: f32, caption: u32, caption_alpha: f32, detour: bool
+}
+
+/// The app in one state, and whether a viewer is driving.
+@derive(Copy, Eq)
+priv struct Look { rev: u32, detour: bool }
+
+/// Which plates a frame shows: `from` fading into `to`.
+@derive(Copy)
+priv struct Cut { from: u64, to: u64 }
+
+/// A finished picture of the app, as pixels and as video.
+priv struct Plate { picture: Picture, sheet: Sheet }
+
+/// Plates older than this many are dropped. If the film returns to one, it is drawn again.
+const SHELF: u64 = 4
+/// The cursor is drawn this many times its size, then shrunk onto each frame.
+const CURSOR_SCALE: u64 = 4
+const CURSOR_W: u64 = 40
+const CURSOR_H: u64 = 48
+const CURSOR_TIP: f32 = 4.0
+const SHOT_FIELDS: u64 = 14
+
+pub struct Options {
+    pub output: str
+    pub fps: u64 = 60
+    pub scale: f64 = 1.0
+}
+
+/// What a finished film was made of.
+pub struct Report { pub frames: u64, pub pictures: u64, pub duration_ms: u64, pub width: u64, pub height: u64 }
+
+priv fn read_shots(base64: str) -> Vec<Shot> fails { Fault } {
+    let bytes = std.enc.base64_decode_vec(base64, .Standard) catch { _ => fail Fault { msg: "the page sent poses that can't be read" } }
+    let numbers = [std.f32.from_bits(std.bytes.load_u32_le(bytes, i * 4)) for i in 0..bytes.len() / 4]
+    [shot_of(numbers[i * SHOT_FIELDS..(i + 1) * SHOT_FIELDS]) for i in 0..numbers.len() / SHOT_FIELDS]
+}
+
+priv fn shot_of(v: [f32]) -> Shot {
+    Shot {
+        x: v[0], y: v[1], press: v[2], ring_x: v[3], ring_y: v[4], ring_radius: v[5], ring_alpha: v[6]
+        rev: v[7].to_u32(), from_rev: v[8].to_u32(), blend: v[9]
+        caption: v[10].to_u32(), caption_alpha: v[11], detour: v[12] == 1.0
+    }
+}
+
+/// The plates the film needs, in the order it needs them, and which of them each frame shows.
+priv fn plan_plates(shots: [Shot]) -> (Vec<Look>, Vec<Cut>) {
+    let looks: Vec<Look> = []
+    let cuts: Vec<Cut> = []
+    let detour = false
+    for shot in shots {
+        let from = if shot.blend < 1.0 { place(mut looks, .{ rev: shot.from_rev, detour }) } else { 0 }
+        let to = place(mut looks, .{ rev: shot.rev, detour: shot.detour })
+        cuts.push(Cut { from: if shot.blend < 1.0 { from } else { to }, to })
+        if shot.blend >= 1.0 { detour = shot.detour }
+    }
+    (looks, cuts)
+}
+
+priv fn place(mut looks: Vec<Look>, look: Look) -> u64 {
+    let n = looks.len()
+    for back in 1..std.num.min(n, SHELF - 1) + 1 {
+        if looks[n - back] == look { return n - back }
+    }
+    looks.push(look)
+    n
+}
+
+/// Everything a frame is painted from, besides its plates.
+priv struct Kit {
+    set: Set
+    scale: f64
+    /// The frame with only this caption on it.
+    captions: Vec<Plate>
+    cursors: [Picture; 2]
+    /// The story as the movie tells it, for its timeline.
+    movie: continuum.Program
+    story_ms: u64
+}
+
+priv fn Kit.paint(kit: Kit, shot: Shot, t: f64, from: Plate, to: Plate, fading: bool, mut out: Sheet, mut patch: Picture) {
+    let scale = kit.scale.to_f32()
+    let caption_y = scaled(kit.set.caption_y, kit.scale)
+    if fading { out.mix(from.sheet, to.sheet, shot.blend) } else { out.show(to.sheet) }
+    if shot.caption > 0 { out.fade_rows(kit.captions[shot.caption.to_u64() - 1].sheet, caption_y, shot.caption_alpha) }
+
+    if !kit.movie.spans.is_empty() {
+        let at = track_block(out.w, out.h, scale)
+        patch.copy_block(to.picture, at)
+        if shot.caption > 0 { patch.fade_block(kit.captions[shot.caption.to_u64() - 1].picture, at, caption_y, shot.caption_alpha) }
+        patch.track(at, out.w, out.h, scale, kit.movie, kit.story_ms, t, kit.set.ink, kit.set.viewer)
+        out.draw(patch, at)
+    }
+
+    // The cursor and its ring, on a patch of the picture just big enough for them.
+    let size = scale * (1.0 - 0.14 * shot.press)
+    let left = (kit.set.app.x.to_f32() + shot.x) * scale - CURSOR_TIP * size
+    let top = (kit.set.app.y.to_f32() + shot.y) * scale - CURSOR_TIP * size
+    let at = Block.around(left, top, left + CURSOR_W.to_f32() * size + 1.0, top + CURSOR_H.to_f32() * size + 1.0, out.w, out.h)
+    let ring_x = (kit.set.app.x.to_f32() + shot.ring_x) * scale
+    let ring_y = (kit.set.app.y.to_f32() + shot.ring_y) * scale
+    let radius = shot.ring_radius * scale
+    if shot.ring_alpha > 0.0 {
+        let reach = radius + 1.0
+        at = at.join(Block.around(ring_x - reach, ring_y - reach, ring_x + reach, ring_y + reach, out.w, out.h))
+    }
+    if at.is_empty() { return }
+    patch.copy_block(if fading { from.picture } else { to.picture }, at)
+    if fading { patch.fade_block(to.picture, at, 0, shot.blend) }
+    if shot.caption > 0 { patch.fade_block(kit.captions[shot.caption.to_u64() - 1].picture, at, caption_y, shot.caption_alpha) }
+    if shot.ring_alpha > 0.0 {
+        let tint = if shot.detour { kit.set.viewer } else { kit.set.accent }
+        patch.stroke(at, [Spot { x: ring_x, y: ring_y }], radius * 2.0, tint, shot.ring_alpha)
+    }
+    // The sprite was drawn on a page of the same scale.
+    let ratio = CURSOR_SCALE.to_f32() * scale / size
+    patch.stamp(at, kit.cursors[if shot.detour { 1u64 } else { 0 }], left, top, ratio)
+    out.draw(patch, at)
+}
+
+/// CSS pixels as pixels of the movie.
+priv fn scaled(n: u64, scale: f64) -> u64 { (n.to_f64() * scale).to_u64() }
+
+priv fn plate_of(move picture: Picture) -> Plate {
+    let sheet = Sheet.new(picture.w, picture.h)
+    sheet.draw(picture, .{ x: 0, y: 0, w: picture.w, h: picture.h })
+    Plate { picture, sheet }
+}
+
+priv fn ffmpeg(o: Options, w: u64, h: u64) -> std.sys.Command {
+    let colour: Vec<str> = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+    let args: Vec<str> = ["-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "${w}x$h", "-r", "${o.fps}"]
+    args.append_cloned(colour)
+    args.append_cloned(["-i", "pipe:0"])
+    if o.output.ends_with(".gif") {
+        args.append_cloned(["-vf", "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle"])
+    } else if o.output.ends_with(".webm") {
+        args.append_cloned(["-c:v", "libvpx-vp9", "-crf", "24", "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4", "-pix_fmt", "yuv420p"])
+        args.append_cloned(colour)
+    } else if !o.output.ends_with(".y4m") {
+        args.append_cloned(["-c:v", "libx264", "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
+        args.append_cloned(colour)
+    }
+    args.push(o.output.clone())
+    let cmd = std.sys.command("ffmpeg")
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd
+}
+
+/// Turns pictures into plates as they come.
+priv fn develop_all(pictures: std.sync.Channel<str>, plates: std.sync.Channel<Plate>, first: Picture, corner: (u64, u64)) -> Option<Fault> {
+    let trouble: Option<Fault> = .None
+    loop {
+        let png = pictures.recv() catch { _ => break }
+        let app = develop(png) catch {
+            fault => {
+                trouble = .Some(fault)
+                break
+            }
+        }
+        let whole = Picture { w: first.w, h: first.h, rgba: first.rgba.clone() }
+        whole.paste(app, corner.0, corner.1)
+        if plates.send(plate_of(move whole)) is .Err(_) { break }
+    }
+    std.sync.Channel.close(pictures)
+    std.sync.Channel.close(plates)
+    trouble
+}
+
+/// Paints every frame and hands them to ffmpeg.
+priv fn paint_all(kit: Kit, shots: [Shot], cuts: [Cut], plates: std.sync.Channel<Plate>, o: Options, w: u64, h: u64) -> Option<Fault>
+    needs { std.sys.Process, std.tasks.Tasks } {
+    let video = std.sys.spawn_stdin(ffmpeg(o, w, h)) catch {
+        _ => {
+            std.sync.Channel.close(plates)
+            return .Some(Fault { msg: "can't start ffmpeg, which writes the video; install it first" })
+        }
+    }
+    let shelf: Vec<Plate> = []
+    let come: u64 = 0
+    let out = Sheet.new(w, h)
+    let patch = Picture { w: 0, h: 0, rgba: [] }
+    let whole = true
+    for i in 0..shots.len() {
+        let cut = cuts[i]
+        while whole && come <= std.num.max(cut.from, cut.to) {
+            let plate = plates.recv() catch {
+                _ => {
+                    whole = false
+                    break
+                }
+            }
+            if shelf.len() == SHELF { let _ = (try shelf.remove(0)).ok() }
+            shelf.push(move plate)
+            come += 1
+        }
+        if !whole { break }
+        let first = come - shelf.len()
+        let runs = !kit.movie.spans.is_empty()
+        if i == 0 || runs || shots[i] != shots[i - 1] {
+            kit.paint(shots[i], (i * 1000).to_f64() / o.fps.to_f64(), shelf[cut.from - first], shelf[cut.to - first], cut.from != cut.to, mut out, mut patch)
+        }
+        if (try { video.write_all(out.y)?; video.write_all(out.u)?; video.write_all(out.v)? }).is_err() { break }
+    }
+    std.sync.Channel.close(plates)
+    let done = video.close() catch { _ => return .Some(Fault { msg: "ffmpeg stopped before the film was done" }) }
+    if done.status is .Code { code: 0 } { return .None }
+    .Some(Fault { msg: "ffmpeg: ${std.text.from_utf8_lossy(done.stderr).trim()}" })
+}
+
+pub fn film(project: Project, o: Options) -> Report
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks }
+    fails { Fault } {
+    let browser = Browser.open()?
+    defer { browser.close() }
+    browser.show(project.page(.Movie), project.story.width, project.story.height, o.scale)?
+    let set = browser.read_set()?
+    let cursors = [browser.cursor(false, o.scale)?, browser.cursor(true, o.scale)?]
+    browser.resize(set.width, set.height, o.scale)?
+    let w = scaled(set.width, o.scale)
+    let h = scaled(set.height, o.scale)
+    let frames = std.num.max(set.duration_ms * o.fps / 1000, 1)
+
+    let shots = read_shots(browser.run("continuumPlayer.poses(${o.fps}, $frames)")?)?
+    let (looks, cuts) = plan_plates(shots)
+    let all = Area { x: 0, y: 0, w: set.width, h: set.height }
+    let _ = browser.run("continuumPlayer.plate(${looks[0].rev}, ${looks[0].detour})")?
+    let first = develop(browser.shoot(all)?)?
+    let captions: Vec<Plate> = []
+    for i in 0..set.captions {
+        let _ = browser.run("continuumPlayer.caption($i)")?
+        captions.push(plate_of(develop(browser.shoot(all)?)?))
+    }
+    let _ = browser.run("continuumPlayer.caption(-1)")?
+
+    let pictures = std.sync.Channel.new<str>(2)
+    let plates = std.sync.Channel.new<Plate>(2)
+    defer {
+        std.sync.Channel.release(move pictures)
+        std.sync.Channel.release(move plates)
+    }
+    let detours: Vec<continuum.Detour> = if project.take is .Some(take) { take.detours.clone() } else { [] }
+    detours.sort_by { (a: continuum.Detour, b: continuum.Detour) -> Ordering => a.at_ms.cmp(b.at_ms) }
+    let movie = continuum.Program.of(project.story, detours, true)
+    let kit = Kit { set, scale: o.scale, captions, cursors, movie, story_ms: project.story.duration_ms }
+    let troubles: [Option<Fault>; 3] = scope {
+        let developer = fork { develop_all(pictures, plates, first, (scaled(kit.set.app.x, o.scale), scaled(kit.set.app.y, o.scale))) }
+        let painter = fork { paint_all(kit, shots, cuts, plates, o, w, h) }
+        let shooting: Option<Fault> = try {
+            for look in looks {
+                let _ = browser.run("continuumPlayer.plate(${look.rev}, ${look.detour})")?
+                if pictures.send(browser.shoot(kit.set.app)?) is .Err(_) { break }
+            }
+            .None
+        } catch { fault => .Some(fault) }
+        std.sync.Channel.close(pictures)
+        let developing = std.tasks.Task.join_ok(move developer)
+        let painting = std.tasks.Task.join_ok(move painter)
+        [shooting, developing, painting]
+    }
+    for trouble in move troubles {
+        if trouble is .Some(fault) { fail fault }
+    }
+    Report { frames, pictures: looks.len(), duration_ms: kit.set.duration_ms, width: w, height: h }
+}
+
+priv fn Browser.read_set(mut b: Browser) -> Set needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Fault } {
+    let text = b.run(READY)?
+    std.json.decode<Set>(text) catch { _ => fail Fault { msg: "the page sent a description that can't be read" } }
+}
+
+/// Waits for the page to have run the whole story.
+pub const READY: str = """
+new Promise((done) => {
+  const wait = () => (window.continuumReady ? done(window.continuumReady) : setTimeout(wait, 2));
+  wait();
+})
+"""
+
+/// The cursor on its own, large, on a page of its own size.
+priv fn Browser.cursor(mut b: Browser, detour: bool, scale: f64) -> Picture
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Fault } {
+    let page = Area { x: 0, y: 0, w: CURSOR_W * CURSOR_SCALE, h: CURSOR_H * CURSOR_SCALE }
+    b.resize(page.w, page.h, scale)?
+    b.clear_background()?
+    let _ = b.run("continuumPlayer.cursor($CURSOR_SCALE, $detour)")?
+    develop(b.shoot(page)?)?
+}
