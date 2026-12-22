@@ -149,7 +149,7 @@ blood test                   # the engine
 node --test test/*.test.mjs  # the page and the command, in a real browser
 ```
 
-The browser tests use real pointer and key events. One films the tracker and compares frames with what Chromium draws at the same moments. One has a viewer do random things at random times, and checks that the film still runs and nothing they did is lost.
+One engine test has a viewer do random things at random times, and checks that the film still runs and nothing they did is lost. The browser tests use real pointer and key events. One of them films the tracker and compares frames with what Chromium draws at the same moments.
 
 Run `./build.sh` first. The browser tests need Node 22 or newer. If Chromium isn't on your `PATH`, set `CONTINUUM_CHROMIUM` to it.
 
