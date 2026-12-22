@@ -33,4 +33,7 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: ./build.sh
       - run: blood test
+      # Ubuntu lets Chrome's package use its sandbox, but not the runner's plain Chromium.
       - run: node --test test/*.test.mjs
+        env:
+          CONTINUUM_CHROMIUM: google-chrome

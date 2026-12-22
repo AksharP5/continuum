@@ -21,7 +21,7 @@ Continuum is written in [Blood](https://github.com/anomalyco/blood). To build it
 
 - Blood 0.0.19
 - Clang 19 or newer with `wasm-ld`, which Linux distributions ship in their `lld` package. Blood itself takes Clang 16, but [not yet for WebAssembly](https://github.com/anomalyco/blood/issues/307)
-- Chromium or Chrome, for `check` and `film`
+- Chromium or Chrome, for `check` and `film`. On Ubuntu, use the packaged Chrome, because Ubuntu stops a downloaded Chromium from starting its sandbox
 - ffmpeg, for `film`
 
 ```sh
