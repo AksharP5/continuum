@@ -715,6 +715,10 @@
       ui.film.classList.toggle("is-detour", detour);
       this.caption(-1);
       this.only(ui.window);
+      for (const animation of appRoot.getAnimations({ subtree: true })) {
+        if (Number.isFinite(animation.effect.getComputedTiming().endTime)) animation.finish();
+        else animation.cancel();
+      }
     }
 
     caption(index) { ui.caption.textContent = this.about.captions[index]?.text ?? ""; }

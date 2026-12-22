@@ -93,6 +93,23 @@ test("the movie shows what the browser would have", async () => {
   assert.ok(worst < 120, `${worst} of ${size} pixels differ in the worst frame`);
 });
 
+test("an app's own animations are over when the movie shows it", () => {
+  const folder = join(out, "slow");
+  run("new", folder);
+  const film = () => {
+    assert.equal(run("film", join(folder, "story.json"), "--fps", "2", "--scale", "0.5", "-o", join(folder, "film.y4m")).status, 0);
+    return readFileSync(join(folder, "film.y4m"));
+  };
+  const style = readFileSync(join(folder, "app.css"), "utf8");
+  const pressed = `${style}\n[aria-pressed="true"] { background: #000; }`;
+  writeFileSync(join(folder, "app.css"), pressed);
+  const plain = film();
+  writeFileSync(join(folder, "app.css"), `${pressed}\nmain button { transition: background 5s; }`);
+  const settled = film();
+  assert.equal(settled.length, plain.length);
+  assert.ok(settled.every((byte, i) => Math.abs(byte - plain[i]) <= 12));
+});
+
 test("a movie shows a viewer's detour and what came of it", () => {
   const file = join(out, "take.mp4");
   const { stdout } = run("film", join(root, "examples/tracker/story.json"), "--take", join(root, "examples/tracker/viewer.json"), "--fps", "10", "--scale", "0.5", "-o", file);

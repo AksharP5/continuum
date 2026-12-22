@@ -3,9 +3,9 @@
 namespace continuum.cli
 
 const MARGIN: f32 = 64.0
-const FROM_BOTTOM: f32 = 22.0
+const FROM_BOTTOM: f32 = 17.0
 const BRANCH: f32 = 44.0
-const RISE: f32 = 18.0
+const RISE: f32 = 15.0
 const HEAD: f32 = 14.0
 const CURVE_POINTS: u64 = 12
 
